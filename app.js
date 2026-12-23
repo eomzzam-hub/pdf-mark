@@ -1,5 +1,11 @@
-/* app.js — 현장용 PDF 마킹 PWA v6 (100% client-side)
+/* app.js — 현장용 PDF 마킹 PWA v6.1 (100% client-side)
  * PDF.js 로 도면을 보고, 캔버스에 주석을 얹고, pdf-lib / DXF 로 저장.
+ *
+ * v6.1:
+ *  - 화면 갈라짐(선명 사각형 vs 흐린 바탕) 제거: 손을 멈추면 뷰포트 1.6배 오버스캔
+ *    선명 프레임 1장을 통째로 렌더해 완성됐을 때만 교체(atomic swap).
+ *    화면에는 항상 한 소스(프레임 또는 베이스)만 그려 경계선이 없다.
+ *  - 선 굵기 0.01pt 고정 (화면·PDF 동일; DXF 0.01 / NEW 0)
  *
  * v6:
  *  - 색·굵기 버튼 제거, 레이어 고유색·굵기 고정 (심볼 black / ACI 7)
@@ -25,7 +31,7 @@
   // ── 고정 사양 (v6) — 레이어 고유색·굵기, 사용자가 바꿀 수 없음 ──────────
   var SYMBOL_SIZE = 1.0;                  // 실척 (후영리 도면 기준 1.0pt = 실제 _BS_주방 0.87pt급)
   var SYMBOL_COLOR = '#000000';           // 심볼 고정 검정 (DXF ACI 7)
-  var LINE_WIDTH = 0.3;                   // 모든 선 고정 굵기 (pt)
+  var LINE_WIDTH = 0.01;                  // 모든 선 고정 굵기 (pt) — 화면·PDF 모두 0.01pt (DXF 0.01 / NEW 0)
   var NUMBER_STYLE = { size: 1.0, color: '#4f1b87', layer: '_HT_배수설비No', aci: 197, trueColor: 0x4f1b87 };
   var TEXT_STYLE   = { size: 0.8, color: '#7F7FFF', layer: '_HT_NEW-TEXT', aci: 171, trueColor: 0x7F7FFF };
   var LINE_STYLES = {
@@ -41,15 +47,13 @@
   var SNAP_TAP_PX = 30;                   // 연결관/배수관 심볼 스냅 탭 반경 (화면 px, 넉넉하게)
 
   // 성능 상수
-  var OVERSCAN = 1.6;                     // 뷰포트 1.6배 오버스캔 버퍼
-  var DETAIL_MAX_PIXELS = 6000000;        // 버퍼 1장 픽셀 상한 (RAM 안전)
-  var DETAIL_CACHE_MAX = 3;               // 오버스캔 버퍼 LRU 개수
-  var DETAIL_CACHE_PIXELS = 12000000;     // 캐시 총 픽셀 상한
+  var OVERSCAN = 1.6;                     // 뷰포트 1.6배 오버스캔(양옆 30% 여유) 선명 프레임
+  var DETAIL_MAX_PIXELS = 6000000;        // 선명 프레임 1장 픽셀 상한 (RAM 안전)
   var BASE_MAX_SIDE = 4096;               // 전체 페이지 바탕 최대 변 (px)
   var BASE_MAX_PIXELS = 16000000;         // 바탕 캔버스 픽셀 상한 (모바일 RAM 안전)
   var MIP_LEVELS = 3;                     // 3단계 밉맵 (L0 → 1/2 → 1/4)
-  var DETAIL_FEATHER = 14;                // 디테일 버퍼 가장자리 페더 (device px)
-  var SHARPEN_DELAY = 120;                // 선명 렌더 debounce (ms)
+  var SHARPEN_DELAY = 70;                 // 선명 프레임 렌더 debounce (ms)
+  var FRAME_ACCEPT_MARGIN = 0.05;         // 기존 프레임을 다시 안 그려도 될 최소 여유(뷰포트 대비)
   var LONG_PRESS_MS = 1000;               // 정점 편집 진입 꾹 누르기 (ms)
   try {
     if (navigator.deviceMemory && navigator.deviceMemory <= 3) BASE_MAX_PIXELS = 6000000;
@@ -127,9 +131,10 @@
   var baseLayer = null;
   var mipCache = {};         // pageNum -> {levels:[{canvas,scale}], pageW, pageH}
   var lastMipLevel = -1;     // 마지막 draw 에서 쓴 밉 단계
+  var lastDrawSource = 'none'; // 마지막 draw 의 도면 소스: 'frame' | 'base' | 'white' | 'none'
   var baseTask = null;
   var baseTaskToken = 0;
-  var detailCache = [];      // [{canvas, view, padX, padY, wCss, hCss, dpr, page, pageW, pageH, ready, lastUse, ms}]
+  var sharpFrame = null;     // 지금 화면의 선명 프레임 1장 {canvas, view, padX, padY, wCss, hCss, dpr, page, pageW, pageH, ready, ms}
   var detailTask = null;
   var detailToken = 0;
   var sharpenTimer = null;
@@ -242,22 +247,35 @@
     clampView();
   }
 
-  // ── 성능: 베이스 레이어 + 오버스캔 디테일 + LRU ─────────────────────────
-  function detailScreenRect(buf) {
-    var s = cssSize(), W = s.w, H = s.h, d = dpr();
-    var ratio = view.scale / buf.view.scale;
-    var kx = d * ratio * (buf.wCss / buf.canvas.width);
-    var ky = d * ratio * (buf.hCss / buf.canvas.height);
-    var x0 = d * (view.tx - (buf.view.tx + buf.padX) * ratio);
-    var y0 = d * (view.ty - (buf.view.ty + buf.padY) * ratio);
-    return { x0: x0, y0: y0, x1: x0 + kx * buf.canvas.width, y1: y0 + ky * buf.canvas.height, kx: kx, ky: ky };
+  // ── 성능: 베이스 레이어(밉맵) + 한 장짜리 오버스캔 선명 프레임 ────────────
+  // v6.1: 화면에는 항상 한 소스만 그린다.
+  //   · 선명 프레임(sharpFrame)이 현재 뷰포트를 100% 덮으면 → 프레임만
+  //   · 아니면 → 베이스(밉맵)만
+  //   선명 사각형과 흐린 바탕을 같은 화면에 섞어 그리지 않으므로 갈라짐·경계선이 없다.
+  //   이동/확대 중에는 마지막 선명 프레임을 현재 뷰로 변환해 미리 보기(화면 전체가 같은 선명도).
+  //   손을 멈추고 ~100ms 뒤 새 뷰 기준 오버스캔 프레임을 한 번에 렌더해 완성됐을 때만 교체한다.
+  function frameScreenRect(f) {
+    var s = cssSize(), d = dpr();
+    var ratio = view.scale / f.view.scale;
+    var kx = d * ratio * (f.wCss / f.canvas.width);
+    var ky = d * ratio * (f.hCss / f.canvas.height);
+    var x0 = d * (view.tx - (f.view.tx + f.padX) * ratio);
+    var y0 = d * (view.ty - (f.view.ty + f.padY) * ratio);
+    return { x0: x0, y0: y0, x1: x0 + kx * f.canvas.width, y1: y0 + ky * f.canvas.height, kx: kx, ky: ky, ratio: ratio };
   }
-  function coversViewport(buf) {
-    if (!buf || !buf.ready || buf.page !== pageNum || buf.pageW !== pageW) return false;
-    if (Math.abs(view.scale - buf.view.scale) / buf.view.scale > 0.003) return false;
+  function frameCoversViewport(f, marginX, marginY) {
+    if (!f || !f.ready || f.page !== pageNum || f.pageW !== pageW || f.pageH !== pageH) return false;
     var s = cssSize(), W = s.w, H = s.h, d = dpr();
-    var r = detailScreenRect(buf);
-    return r.x0 <= 0.5 && r.y0 <= 0.5 && r.x1 >= W * d - 0.5 && r.y1 >= H * d - 0.5;
+    if (W < 2 || H < 2) return false;
+    var mx = (marginX || 0) * W * d, my = (marginY || 0) * H * d;
+    var r = frameScreenRect(f);
+    return r.x0 <= -mx + 0.5 && r.y0 <= -my + 0.5 && r.x1 >= W * d + mx - 0.5 && r.y1 >= H * d + my - 0.5;
+  }
+  function frameScaleMatches(f) {
+    return !!(f && f.view && Math.abs(view.scale - f.view.scale) / f.view.scale <= 0.003);
+  }
+  function coversViewport(f) {
+    return frameScaleMatches(f) && frameCoversViewport(f, 0, 0);
   }
   function baseCoversViewport() {
     if (!baseLayer || !pageW) return false;
@@ -290,48 +308,10 @@
     }
     return best;
   }
-  // 디테일 버퍼 가장자리 페더 — 바탕(저해상)과 타일(고해상) 사이 경계선 제거
-  function featherBuffer(c, cw, ch) {
-    var f = Math.min(DETAIL_FEATHER, Math.floor(cw / 4), Math.floor(ch / 4));
-    if (f <= 0) return;
-    c.save();
-    c.globalCompositeOperation = 'destination-out';
-    function edge(x0, y0, x1, y1, rx, ry, rw, rh) {
-      var g = c.createLinearGradient(x0, y0, x1, y1);
-      g.addColorStop(0, 'rgba(0,0,0,1)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      c.fillStyle = g;
-      c.fillRect(rx, ry, rw, rh);
-    }
-    edge(0, 0, f, 0, 0, 0, f, ch);              // 왼쪽
-    edge(cw, 0, cw - f, 0, cw - f, 0, f, ch);   // 오른쪽
-    edge(0, 0, 0, f, 0, 0, cw, f);              // 위
-    edge(0, ch, 0, ch - f, 0, ch - f, cw, f);   // 아래
-    c.restore();
-  }
   function isViewportSharp() {
     if (!pageW || !baseLayer) return false;
     if (baseCoversViewport()) return true;
-    for (var i = detailCache.length - 1; i >= 0; i--) if (coversViewport(detailCache[i])) return true;
-    return false;
-  }
-  function touchBuffer(buf) {
-    buf.lastUse = ++usageClock;
-    var idx = detailCache.indexOf(buf);
-    if (idx >= 0 && idx !== detailCache.length - 1) {
-      detailCache.splice(idx, 1);
-      detailCache.push(buf);
-    }
-  }
-  function trimDetailCache() {
-    function totalPx() {
-      var t = 0;
-      for (var i = 0; i < detailCache.length; i++) t += detailCache[i].canvas.width * detailCache[i].canvas.height;
-      return t;
-    }
-    while (detailCache.length > DETAIL_CACHE_MAX || (detailCache.length > 1 && totalPx() > DETAIL_CACHE_PIXELS)) {
-      detailCache.shift();
-    }
+    return !!(sharpFrame && coversViewport(sharpFrame));
   }
   function cancelDetailRender() {
     if (detailTask) {
@@ -362,18 +342,16 @@
     if (!pageProxy || !pageW || busyCount > 0) return;
     var s = cssSize();
     if (s.w < 2 || s.h < 2) return;
-    if (baseCoversViewport()) return; // 베이스가 1:1 이상이면 이미 선명
-    for (var i = detailCache.length - 1; i >= 0; i--) {
-      var b = detailCache[i];
-      if (coversViewport(b)) { touchBuffer(b); draw(); return; }
-    }
-    startDetailRender();
+    if (baseCoversViewport()) { draw(); return; } // 베이스가 1:1 이상이면 이미 선명
+    // 같은 배율의 선명 프레임이 아직 여유 있게 뷰포트를 덮으면 다시 그리지 않는다(0ms).
+    if (sharpFrame && frameScaleMatches(sharpFrame) && frameCoversViewport(sharpFrame, FRAME_ACCEPT_MARGIN, FRAME_ACCEPT_MARGIN)) { draw(); return; }
+    startFrameRender();
   }
-  function startDetailRender() {
+  function startFrameRender() {
     if (!pageProxy || !pageW) return;
     var s = cssSize(), W = s.w, H = s.h, d = dpr();
     if (W < 2 || H < 2) return;
-    cancelDetailRender();
+    cancelDetailRender(); // 진행 중이던 낡은 렌더는 즉시 취소
     var token = ++detailToken;
     var padX = W * (OVERSCAN - 1) / 2, padY = H * (OVERSCAN - 1) / 2;
     var wCss = W + padX * 2, hCss = H + padY * 2;
@@ -387,6 +365,7 @@
     octx.fillStyle = '#ffffff';
     octx.fillRect(0, 0, cw, ch);
     var v0 = { scale: view.scale, tx: view.tx, ty: view.ty };
+    var p0 = pageNum, pw0 = pageW, ph0 = pageH;
     var t0 = performance.now();
     var task;
     try {
@@ -394,7 +373,7 @@
       var trans = [1, 0, 0, 1, (v0.tx + padX) * dEff, (v0.ty + padY) * dEff];
       task = pageProxy.render({ canvasContext: octx, viewport: vp, transform: trans, background: '#ffffff' });
     } catch (e) {
-      console.warn('detail render error', e);
+      console.warn('frame render error', e);
       return;
     }
     perf.detailRenders++;
@@ -402,20 +381,20 @@
     task.promise.then(function () {
       if (detailTask === task) detailTask = null;
       if (token !== detailToken) return;
-      featherBuffer(octx, cw, ch);
-      var buf = {
+      // 완성된 오버스캔 프레임 전체를 한 번에 교체 (부분 반영·페더 없음)
+      var frame = {
         canvas: off, view: v0, padX: padX, padY: padY, wCss: wCss, hCss: hCss,
-        dpr: dEff, page: pageNum, pageW: pageW, pageH: pageH, ready: true,
-        lastUse: ++usageClock, ms: Math.round(performance.now() - t0)
+        dpr: dEff, page: p0, pageW: pw0, pageH: ph0, ready: true,
+        ms: Math.round(performance.now() - t0)
       };
-      perf.detailMs.push(buf.ms);
-      detailCache.push(buf);
-      trimDetailCache();
+      perf.detailMs.push(frame.ms);
+      sharpFrame = frame;
+      usageClock++;
       draw();
     }, function (err) {
       if (detailTask === task) detailTask = null;
       if (err && err.name === 'RenderingCancelledException') return;
-      console.warn('detail render failed', err);
+      console.warn('frame render failed', err);
     });
   }
   function renderBase(n) {
@@ -461,15 +440,23 @@
   }
 
   // ── 그리기 ─────────────────────────────────────────────────────────────
-  function drawDetailBuf(buf) {
-    var r = detailScreenRect(buf);
+  function drawSharpFrame(f) {
+    var r = frameScreenRect(f);
     var s = cssSize(), W = s.w, H = s.h, d = dpr();
     if (r.x1 < 0 || r.y1 < 0 || r.x0 > W * d || r.y0 > H * d) return;
     ctx2d.save();
-    ctx2d.setTransform(r.kx, 0, 0, r.ky, r.x0, r.y0);
-    ctx2d.imageSmoothingEnabled = true;
-    ctx2d.imageSmoothingQuality = 'high';
-    ctx2d.drawImage(buf.canvas, 0, 0);
+    var exact = Math.abs(r.kx - 1) < 1e-3 && Math.abs(r.ky - 1) < 1e-3;
+    if (exact) {
+      // 1:1 기기 픽셀 복사: 정수 픽셀에 리샘플링 없이 그대로 (CAD 가는 선 유지)
+      ctx2d.setTransform(1, 0, 0, 1, Math.round(r.x0), Math.round(r.y0));
+      ctx2d.imageSmoothingEnabled = false;
+      ctx2d.drawImage(f.canvas, 0, 0);
+    } else {
+      ctx2d.setTransform(r.kx, 0, 0, r.ky, r.x0, r.y0);
+      ctx2d.imageSmoothingEnabled = true;
+      ctx2d.imageSmoothingQuality = 'high';
+      ctx2d.drawImage(f.canvas, 0, 0);
+    }
     ctx2d.restore();
   }
 
@@ -481,6 +468,7 @@
     if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
 
     var ctx = ctx2d;
+    lastDrawSource = 'none';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#3d434c';
     ctx.fillRect(0, 0, pw, ph);
@@ -492,7 +480,15 @@
       ctx.rect(px, py, pwPx, phPx);
       ctx.clip();
 
-      if (baseLayer && baseLayer.pageW === pageW) {
+      // 화면에는 항상 한 소스만: 선명 프레임(뷰포트 100% 덮음) 또는 베이스(밉맵)
+      var useFrame = !!(sharpFrame && frameCoversViewport(sharpFrame, 0, 0));
+      if (baseCoversViewport() && !(useFrame && frameScaleMatches(sharpFrame))) useFrame = false;
+      if (useFrame) {
+        lastMipLevel = -1;
+        lastDrawSource = 'frame';
+        drawSharpFrame(sharpFrame);
+      } else if (baseLayer && baseLayer.pageW === pageW) {
+        lastDrawSource = 'base';
         var lvl = pickMipLevel(baseLayer);
         lastMipLevel = lvl;
         var tex = (lvl >= 0 && baseLayer.levels && baseLayer.levels[lvl]) ? baseLayer.levels[lvl].canvas : baseLayer.canvas;
@@ -504,13 +500,9 @@
         ctx.restore();
       } else { 
         lastMipLevel = -1;
+        lastDrawSource = 'white';
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(px, py, pwPx, phPx);
-      }
-
-      for (var i = 0; i < detailCache.length; i++) {
-        var b = detailCache[i];
-        if (b.ready && b.page === pageNum && b.pageW === pageW) drawDetailBuf(b);
       }
       ctx.restore();
 
@@ -537,8 +529,7 @@
   function drawAnnotation(ctx, a) {
     if (a.type === 'symbol') Symbols.drawOnCanvas(ctx, a);
     else if (a.type === 'polyline') {
-      strokePolyline(ctx, effectivePts(a), kindColor(a.kind), LINE_WIDTH, !!a.closed);
-    } else if (a.type === 'pen') {
+      strokePolyline(ctx, effectivePts(a), kindColor(a.kind), LINE_WIDTH, !!a.closed);    } else if (a.type === 'pen') {
       drawPenStroke(ctx, a, kindColor(a.kind));
     } else if (a.type === 'text') {
       drawTextBox(ctx, a);
@@ -660,7 +651,7 @@
     var hover = draftPoly.hover ? [draftPoly.hover.x, draftPoly.hover.y] : null;
     var disp = trimPolylinePts(pts, draftPoly.startSym, draftPoly.endSym, hover, draftPoly.kind);
 
-    var scrLw = Math.max(lw * view.scale, 1.6) / view.scale;
+    var scrLw = lw; // 완성 선과 같은 굵기(0.01pt)로 미리 보기
     ctx.save();
     if (disp.length > 1) {
       ctx.strokeStyle = col;
@@ -850,7 +841,7 @@
     numbering = { base: null, lastPlaced: null };
     updateNumberBadge(); updateRotateHint(); updateUndoBtn(); updatePolyBar(); updateVertexBar();
     pageProxy = null; pageW = 0; pageH = 0; fitted = false;
-    baseCache = {}; mipCache = {}; baseLayer = null; detailCache = [];
+    baseCache = {}; mipCache = {}; baseLayer = null; sharpFrame = null;
     cancelDetailRender(); baseTaskToken++;
     if (baseTask) { try { baseTask.cancel(); } catch (e) {} baseTask = null; }
 
@@ -893,7 +884,7 @@
       draftPoly = null; activeDraw = null; single = null; rotating = null;
       updateRotateHint(); updatePolyBar();
       cancelDetailRender();
-      detailCache = detailCache.filter(function (b) { return b.page === n && b.pageW === pageW; });
+      if (!(sharpFrame && sharpFrame.page === n && sharpFrame.pageW === pageW && sharpFrame.pageH === pageH)) sharpFrame = null;
       baseLayer = (baseCache[n] && baseCache[n].pageW === pageW) ? baseCache[n] : null;
       pageSelect.value = String(n);
       updateNumberBadge();
@@ -2384,7 +2375,7 @@
         numbering: { base: numbering.base, next: computeNextNumber(), lastPlaced: numbering.lastPlaced },
         rotating: !!(rotating && findAnnByUid(rotating.uid)),
         vertexEdit: vertexEdit ? { uid: vertexEdit.uid, dragIdx: vertexEdit.dragIdx } : null,
-        baseReady: !!baseLayer, detailCount: detailCache.length, sharp: isViewportSharp(),
+        baseReady: !!baseLayer, detailCount: (sharpFrame && sharpFrame.ready) ? 1 : 0, sharp: isViewportSharp(), rendering: !!detailTask, drawSource: lastDrawSource,
         mipLevel: lastMipLevel, mipWidths: (baseLayer && baseLayer.levels) ? baseLayer.levels.map(function (l) { return l.canvas.width; }) : [],
         baseWidth: baseLayer ? baseLayer.canvas.width : 0, baseHeight: baseLayer ? baseLayer.canvas.height : 0,
         baseMaxSide: BASE_MAX_SIDE, lineWidth: LINE_WIDTH,
@@ -2397,7 +2388,7 @@
       return {
         detailRenders: perf.detailRenders, detailMs: perf.detailMs.slice(),
         baseMs: perf.baseMs, cancelled: perf.cancelled,
-        cache: detailCache.map(function (b) { return { view: b.view, padX: b.padX, padY: b.padY, ms: b.ms, page: b.page, w: b.canvas.width, h: b.canvas.height, wCss: b.wCss, hCss: b.hCss, dpr: b.dpr }; })
+        cache: (sharpFrame && sharpFrame.ready) ? [{ view: sharpFrame.view, padX: sharpFrame.padX, padY: sharpFrame.padY, ms: sharpFrame.ms, page: sharpFrame.page, w: sharpFrame.canvas.width, h: sharpFrame.canvas.height, wCss: sharpFrame.wCss, hCss: sharpFrame.hCss, dpr: sharpFrame.dpr }] : []
       };
     },
     getMipInfo: function () {
@@ -2409,16 +2400,29 @@
       };
     },
     getDetailRects: function () {
-      return detailCache.filter(function (b) { return b.ready && b.page === pageNum; }).map(function (b) {
-        var r = detailScreenRect(b);
-        var alpha = null;
-        try {
-          var cw = b.canvas.width, ch = b.canvas.height;
-          var d = b.canvas.getContext('2d').getImageData(0, Math.floor(ch / 2), Math.min(cw, DETAIL_FEATHER + 12), 1).data;
-          alpha = { edge0: d[3], edge1: d[7], edgeMid: d[Math.min(cw - 1, Math.floor(DETAIL_FEATHER / 2)) * 4 + 3], inner: d[Math.min(cw - 1, DETAIL_FEATHER + 4) * 4 + 3] };
-        } catch (e) {}
-        return { x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, view: b.view, w: b.canvas.width, h: b.canvas.height, alpha: alpha };
-      });
+      var f = sharpFrame;
+      if (!f || !f.ready || f.page !== pageNum) return [];
+      var r = frameScreenRect(f);
+      var s = cssSize(), W = s.w, H = s.h, d = dpr();
+      return [{
+        x0: r.x0, y0: r.y0, x1: r.x1, y1: r.y1, view: f.view, w: f.canvas.width, h: f.canvas.height,
+        covers: frameCoversViewport(f, 0, 0), scaleMatch: frameScaleMatches(f),
+        drawn: !!(frameCoversViewport(f, 0, 0) && (!baseCoversViewport() || frameScaleMatches(f))),
+        exact: Math.abs(r.kx - 1) < 1e-3 && Math.abs(r.ky - 1) < 1e-3,
+        rectCss: { left: r.x0 / d, top: r.y0 / d, right: r.x1 / d, bottom: r.y1 / d }, screenCss: { w: W, h: H }
+      }];
+    },
+    getFrameInfo: function () {
+      var f = sharpFrame;
+      if (!f || !f.ready) return null;
+      var r = frameScreenRect(f), s = cssSize(), d = dpr();
+      return {
+        view: f.view, padX: f.padX, padY: f.padY, w: f.canvas.width, h: f.canvas.height, dpr: f.dpr,
+        covers: frameCoversViewport(f, 0, 0), coversMargin: frameCoversViewport(f, FRAME_ACCEPT_MARGIN, FRAME_ACCEPT_MARGIN),
+        scaleMatch: frameScaleMatches(f), rendering: !!detailTask,
+        rectCss: { left: r.x0 / d, top: r.y0 / d, right: r.x1 / d, bottom: r.y1 / d }, screenCss: { w: s.w, h: s.h },
+        baseCovers: baseCoversViewport()
+      };
     },
     getStyles: function () {
       var lines = {};
