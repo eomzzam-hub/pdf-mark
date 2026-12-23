@@ -1,0 +1,17 @@
+{
+  "name": "현장 PDF 마킹",
+  "short_name": "PDF 마킹",
+  "description": "도면 PDF에 7종 심볼·폴리라인·글자·펜으로 현장 마킹하고 PDF로 저장",
+  "lang": "ko",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1b222c",
+  "theme_color": "#1f242c",
+  "orientation": "any",
+  "icons": [
+    { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
