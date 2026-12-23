@@ -303,17 +303,19 @@
     var pts = draftPoly.pts;
     if (!pts.length) return;
     var col = colorHex(), lw = lwSize();
-    // 작성 중 미리보기 선·꼭짓점은 화면 픽셀 기준(최소 1.6px)으로 그려 아무 배율에서도 보이게
+    // 작성 중 선·꼭짓점은 화면 픽셀 기준(최소 1.6px)으로 그려 아무 배율에서도 보이게
     var scrLw = Math.max(lw * view.scale, 1.6) / view.scale;
     ctx.save();
-    ctx.strokeStyle = col; ctx.lineWidth = scrLw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], pts[0][1]);
-    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-    if (draftPoly.hover) ctx.lineTo(draftPoly.hover.x, draftPoly.hover.y);
-    ctx.stroke();
+    // 확정된 꼭짓점까지 이어진 선 (실선)
+    if (pts.length > 1) {
+      ctx.strokeStyle = col; ctx.lineWidth = scrLw; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
     // 꼭짓점 표시 (화면 기준 고정 크기, 선 굵기에 묻히지 않게 최소 크기 보장)
-    var r = Math.max(8, Math.min(16, lw * view.scale * 0.5 + 4)) / view.scale;
+    var r = Math.max(7, Math.min(15, lw * view.scale * 0.5 + 4)) / view.scale;
     var rw = 2.2 / view.scale;
     for (var k = 0; k < pts.length; k++) {
       ctx.beginPath();
@@ -321,11 +323,39 @@
       ctx.fillStyle = '#ffffff'; ctx.fill();
       ctx.lineWidth = rw; ctx.strokeStyle = col; ctx.stroke();
     }
-    // 다음 점 미리보기 표식
+    // 고무줄(러버밴드) 미리보기 선 — 마지막 꼭짓점 → 현재 마우스/손가락 위치 (AutoCAD PLINE 스타일)
     if (draftPoly.hover) {
+      var last = pts[pts.length - 1];
+      var hx = draftPoly.hover.x, hy = draftPoly.hover.y;
+      // 화면 기준 최소 2px, 점선 + 살짝 투명하게 그려 확정 선과 확실히 구분
+      var bandLw = Math.max(lw * view.scale, 2.0) / view.scale;
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = col; ctx.lineWidth = bandLw; ctx.lineCap = 'butt';
+      ctx.setLineDash([9 / view.scale, 6 / view.scale]);
       ctx.beginPath();
-      ctx.arc(draftPoly.hover.x, draftPoly.hover.y, 5 / view.scale, 0, Math.PI * 2);
-      ctx.globalAlpha = 0.6; ctx.fillStyle = col; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.moveTo(last[0], last[1]);
+      ctx.lineTo(hx, hy);
+      ctx.stroke();
+      ctx.restore();
+      // 조준점: 십자선 + 고리 (손가락에 가려져도 보이게 흰 테두리를 먼저 깔고 그림)
+      var ring = 12 / view.scale, arm = 19 / view.scale;
+      ctx.save();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4.5 / view.scale; ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.arc(hx, hy, ring, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(hx - arm, hy); ctx.lineTo(hx + arm, hy);
+      ctx.moveTo(hx, hy - arm); ctx.lineTo(hx, hy + arm);
+      ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 1.8 / view.scale; ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(hx, hy, ring, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(hx - arm, hy); ctx.lineTo(hx + arm, hy);
+      ctx.moveTo(hx, hy - arm); ctx.lineTo(hx, hy + arm);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(hx, hy, 2.4 / view.scale, 0, Math.PI * 2);
+      ctx.fillStyle = col; ctx.fill();
+      ctx.restore();
     }
     ctx.restore();
   }
@@ -854,16 +884,19 @@
     if (single.mode === 'pen') { finishPen(single.ann); }
     else if (single.mode === 'erase' && single.hit) {
       if (single.moved) commit(); else draw();
+    } else if (single.mode === 'tap' && single.tool === 'polyline' && draftPoly) {
+      draftPoly.hover = null; draw();
     }
     single = null; activeDraw = null;
   }
 
   function startSingle(e, pos) {
     var page = toPage(pos);
+    var ptype = (e && e.pointerType) || 'mouse';
     if (tool === 'hand') {
       single = { mode: 'pan', last: pos };
     } else if (tool === 'symbol' || tool === 'text' || tool === 'polyline') {
-      single = { mode: 'tap', tool: tool, start: pos, moved: false };
+      single = { mode: 'tap', tool: tool, start: pos, moved: false, pointerType: ptype };
     } else if (tool === 'pen') {
       var ann = { type: 'pen', page: pageNum, pts: [[page.x, page.y]], color: colorHex(), width: lwSize() };
       single = { mode: 'pen', ann: ann, lastCss: pos };
@@ -927,11 +960,20 @@
     if (!single) return;
     if (single.mode === 'pan') { renderNow(); return; }
     if (single.mode === 'tap') {
+      var p = toPage(pos);
+      if (single.tool === 'polyline' && single.moved) {
+        if (single.pointerType !== 'mouse') {
+          // 터치/펜: 끌어서 조준한 위치에서 손을 떼면 그 자리에 꼭짓점 확정
+          addPolyPoint(p);
+          return;
+        }
+        if (draftPoly) { draftPoly.hover = p; draw(); }
+        return;
+      }
       if (single.moved) {
         if (single.tool === 'polyline' && draftPoly) { draftPoly.hover = null; draw(); }
         return;
       }
-      var p = toPage(pos);
       if (single.tool === 'symbol') stampSymbol(p);
       else if (single.tool === 'text') openTextModal(p);
       else if (single.tool === 'polyline') addPolyPoint(p);
@@ -1025,6 +1067,12 @@
   window.addEventListener('pointermove', onMove, { passive: true });
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('pointerleave', function (e) {
+    // 마우스가 캔버스를 벗어나면 고무줄 미리보기 정리 (드래그 중이면 유지)
+    if (pdfJsDoc && e.pointerType === 'mouse' && pointers.size === 0 && tool === 'polyline' && draftPoly && draftPoly.hover) {
+      draftPoly.hover = null; draw();
+    }
+  });
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   canvas.addEventListener('wheel', function (e) {
@@ -1203,6 +1251,7 @@
     getAnnotations: function () { return JSON.parse(JSON.stringify(annotations)); },
     getView: function () { return { pageW: pageW, pageH: pageH, pageNum: pageNum, scale: view.scale, tx: view.tx, ty: view.ty }; },
     getTool: function () { return tool; },
+    getDraft: function () { return draftPoly ? JSON.parse(JSON.stringify(draftPoly)) : null; },
     _snap: function () { return snapshot ? JSON.parse(JSON.stringify(snapshot.view)) : null; },
     setTool: setTool,
     exportPdf: exportPdf
