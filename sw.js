@@ -1,10 +1,11 @@
 /* sw.js — 오프라인 캐시 (앱 껍데기 + 번들 라이브러리) */
-var CACHE = 'pdf-markup-v6-2';
+var CACHE = 'pdf-markup-v6-3';
 var ASSETS = [
   './',
   './index.html',
   './styles.css',
   './symbols.js',
+  './vector.js',
   './app.js',
   './manifest.json',
   './lib/pdf.min.js',

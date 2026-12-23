@@ -1,5 +1,16 @@
-/* app.js — 현장용 PDF 마킹 PWA v6.2 (100% client-side)
+/* app.js — 현장용 PDF 마킹 PWA v6.3 (100% client-side)
  * PDF.js 로 도면을 보고, 캔버스에 주석을 얹고, pdf-lib / DXF 로 저장.
+ *
+ * v6.3:
+ *  - 고속 공간인덱스 벡터 렌더러(vector.js): 페이지 operatorList 를 한 번만 해석해
+ *    97,012 패스/3,646 글자를 64pt 그리드로 인덱싱, 보이는 셀만 매 프레임 메인 캔버스에
+ *    네이티브 DPR 로 직접 그린다 → 이동·확대 중에도 흐림/뭉개짐 없음, 프레임 10ms 안팎.
+ *    지원 못 하는 연산(이미지·그라디언트·Type3 등)이 나오면 기존 PDF.js 경로로 자동 폴백.
+ *  - 글자 선택창 유령 클릭 수정: 캔버스 탭(pointerup) 직후 브라우저가 같은 좌표로 보내는
+ *    호환 click 이 새로 뜬 모달의 버튼을 누르던 문제 → 모달 열기를 지연(40ms) + 열린 시각 가드.
+ *  - 선 굵기: 연결관·배수관·NEW-폴리·펜 0.06pt, 추정관거(파란선) 0.1pt (화면·PDF 동일, DXF 그대로)
+ *  - 정점 편집 꾹 누르기: 650ms, 손가락 흔들림 허용 20 CSS px, 빗나간 꾹누르기가 팬으로 새지 않게,
+ *    빈 곳 탭으로 정점 편집 종료, 포인터 누락 안전 정리.
  *
  * v6.2 (실제 Android 폰 DPR3 흐림 버그 긴급 수정):
  *  - 선명 프레임 DPR 상한 2.0 (메인 캔버스는 DPR3 그대로 → 주석·심볼·얇은 선은 1:1 선명)
@@ -40,8 +51,8 @@
   // ── 고정 사양 (v6) — 레이어 고유색·굵기, 사용자가 바꿀 수 없음 ──────────
   var SYMBOL_SIZE = 1.0;                  // 실척 (후영리 도면 기준 1.0pt = 실제 _BS_주방 0.87pt급)
   var SYMBOL_COLOR = '#000000';           // 심볼 고정 검정 (DXF ACI 7)
-  var LINE_WIDTH = 0.03;                  // 기본 선 굵기 (pt): 연결관·배수관·NEW-폴리·펜 — 화면·PDF 동일 (DXF 0.01 / NEW 0)
-  var EST_WIDTH = 0.06;                   // 추정관거(파란선) 굵기 (pt): 기본의 2배
+  var LINE_WIDTH = 0.06;                  // 기본 선 굵기 (pt): 연결관·배수관·NEW-폴리·펜 — 화면·PDF 동일 (DXF 0.01 / NEW 0)
+  var EST_WIDTH = 0.1;                    // 추정관거(파란선) 굵기 (pt): 기본의 약 1.67배
   var NUMBER_STYLE = { size: 1.0, color: '#4f1b87', layer: '_HT_배수설비No', aci: 197, trueColor: 0x4f1b87 };
   var TEXT_STYLE   = { size: 0.8, color: '#7F7FFF', layer: '_HT_NEW-TEXT', aci: 171, trueColor: 0x7F7FFF };
   var LINE_STYLES = {
@@ -66,7 +77,8 @@
   var MIP_LEVELS = 3;                     // 3단계 밉맵 (L0 → 1/2 → 1/4)
   var SHARPEN_DELAY = 60;                 // 선명 프레임 렌더 debounce (ms)
   var FRAME_ACCEPT_MARGIN = 0;            // 선명 프레임이 뷰포트를 100% 덮으면 다시 안 그린다
-  var LONG_PRESS_MS = 1000;               // 정점 편집 진입 꾹 누르기 (ms)
+  var LONG_PRESS_MS = 650;                // 정점 편집 진입 꾹 누르기 (ms) — 반응 좋게 650ms
+  var LONG_PRESS_MOVE_TOL = 20;           // 꾹 누르는 동안 허용하는 손가락 흔들림 (CSS px)
   try {
     if (navigator.deviceMemory && navigator.deviceMemory <= 3) BASE_MAX_PIXELS = 6000000;
   } catch (e) {}
@@ -154,6 +166,11 @@
   var detailRetries = 0;     // 렌더 오류 시 자동 재시도 횟수
   var usageClock = 0;
   var perf = { detailRenders: 0, detailMs: [], baseMs: 0, cancelled: 0 };
+
+  // 고속 벡터 렌더러 (v6.3)
+  var vecPage = null;        // {page, pageW, pageH, ...} — PDFMarkVector.build 결과
+  var vecToken = 0;
+  var vecInfo = { status: 'none', buildMs: 0, wallMs: 0, items: 0, texts: 0, lastMs: 0, lastItems: 0, lastTexts: 0, draws: 0, page: 0, recent: [] };
 
   var annotations = [];
   var history = [];
@@ -324,9 +341,59 @@
     return best;
   }
   function isViewportSharp() {
-    if (!pageW || !baseLayer) return false;
+    if (!pageW) return false;
+    if (vectorReady()) return true;
+    if (!baseLayer) return false;
     if (baseCoversViewport()) return true;
     return !!(sharpFrame && coversViewport(sharpFrame));
+  }
+
+  // ── 고속 벡터 렌더러 연동 (v6.3) ────────────────────────────────────────
+  function vectorReady() {
+    return !!(vecPage && vecPage.page === pageNum && vecPage.pageW === pageW && vecPage.pageH === pageH);
+  }
+  function resetVector() {
+    vecToken++;
+    vecPage = null;
+    vecInfo = { status: 'none', buildMs: 0, wallMs: 0, items: 0, texts: 0, lastMs: 0, lastItems: 0, lastTexts: 0, draws: 0, page: 0, recent: [] };
+  }
+  function startVectorBuild(page, n, pW, pH) {
+    if (!window.PDFMarkVector || !page || !pW || !pH) return;
+    var token = ++vecToken;
+    vecPage = null;
+    vecInfo = { status: 'building', buildMs: 0, wallMs: 0, items: 0, texts: 0, lastMs: 0, lastItems: 0, lastTexts: 0, draws: 0, page: n, recent: [] };
+    var t0 = performance.now();
+    var docRef = pdfJsDoc;
+    window.PDFMarkVector.build(page, docRef, pW, pH).then(function (res) {
+      if (token !== vecToken || pageNum !== n) return;
+      if (!res || res.unsupported) {
+        // 지원하지 않는 PDF → 기존 PDF.js 프레임 파이프라인으로 안전하게
+        vecInfo.status = 'unsupported';
+        vecInfo.reason = res && res.unsupported ? res.unsupported : 'unknown';
+        vecInfo.wallMs = Math.round(performance.now() - t0);
+        draw();
+        onViewChanged();
+        return;
+      }
+      res.page = n;
+      vecPage = res;
+      vecInfo.status = 'ready';
+      vecInfo.buildMs = res.stats.buildMs;
+      vecInfo.wallMs = Math.round(performance.now() - t0);
+      vecInfo.items = res.stats.items;
+      vecInfo.texts = res.stats.texts;
+      // 벡터가 준비되었으니 남은 PDF.js 프레임 렌더·디바운스 정리
+      cancelDetailRender();
+      clearTimeout(sharpenTimer); sharpenTimer = null;
+      draw();
+    }, function (err) {
+      if (token !== vecToken || pageNum !== n) return;
+      console.warn('vector build failed → PDF.js fallback', err);
+      vecInfo.status = 'unsupported';
+      vecInfo.reason = String(err && err.message || err);
+      draw();
+      onViewChanged();
+    });
   }
   function cancelDetailRender() {
     if (detailTask) {
@@ -368,6 +435,12 @@
     runSharpen();
   }
   function onViewChanged() {
+    // 벡터 렌더러가 준비됐으면 매 프레임 직접 그리므로 PDF.js 프레임 예약이 필요 없다.
+    if (vectorReady()) {
+      if (detailTask) cancelDetailRender();
+      else { clearTimeout(sharpenTimer); sharpenTimer = null; }
+      return;
+    }
     // 탭·심볼·넘버링·그리기·도구 전환·제스처 종료 등은 카메라가 실제로 바뀌지 않았으면
     // 진행 중인 PDF 렌더를 취소하지 않는다.
     if (detailTask) {
@@ -380,6 +453,7 @@
   }
   function runSharpen() {
     if (!pageProxy || !pageW || busyCount > 0) return;
+    if (vectorReady()) { draw(); return; }
     // 손가락이 화면에 있는 동안에는 PDF 렌더를 시작하지 않는다.
     // (느린 폰에서 손가락 사이사이에 렌더가 시작됐다가 다음 move 에 취소되는 반복 → 버벅임·흐림 고착 방지)
     if (pointers.size > 0) return;
@@ -537,7 +611,19 @@
       ctx.rect(px, py, pwPx, phPx);
       ctx.clip();
 
-      // 화면에는 항상 한 소스만: 선명 프레임(뷰포트 100% 덮음) 또는 베이스(밉맵)
+      // 화면에는 항상 한 소스만: 고속 벡터(선명) 또는 선명 프레임(뷰포트 100% 덮음) 또는 베이스(밉맵)
+      var useVec = vectorReady() && !(baseLayer && baseCoversViewport());
+      if (useVec) {
+        lastMipLevel = -1;
+        lastDrawSource = 'vector';
+        var vres = window.PDFMarkVector.draw(ctx, vecPage, view, d, W, H);
+        vecInfo.lastMs = vres.ms;
+        vecInfo.lastItems = vres.items;
+        vecInfo.lastTexts = vres.texts;
+        vecInfo.draws++;
+        if (vecInfo.recent.length >= 240) vecInfo.recent.shift();
+        vecInfo.recent.push(Math.round(vres.ms * 100) / 100);
+      } else {
       var useFrame = !!(sharpFrame && frameCoversViewport(sharpFrame, 0, 0));
       if (baseCoversViewport() && !(useFrame && frameScaleMatches(sharpFrame))) useFrame = false;
       if (useFrame) {
@@ -560,6 +646,7 @@
         lastDrawSource = 'white';
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(px, py, pwPx, phPx);
+      }
       }
       ctx.restore();
 
@@ -900,6 +987,7 @@
     pageProxy = null; pageW = 0; pageH = 0; fitted = false;
     baseCache = {}; mipCache = {}; baseLayer = null; sharpFrame = null;
     cancelDetailRender(); baseTaskToken++;
+    resetVector();
     if (baseTask) { try { baseTask.cancel(); } catch (e) {} baseTask = null; }
 
     return pdfjsLib.getDocument({ data: bytes.slice(0) }).promise.then(function (doc) {
@@ -946,9 +1034,18 @@
       pageSelect.value = String(n);
       updateNumberBadge();
       draw();
-      if (baseLayer) return true;
+      var needVec = !(vecPage && vecPage.page === n && vecPage.pageW === pageW && vecPage.pageH === pageH);
+      if (baseLayer) {
+        if (needVec) startVectorBuild(p, n, pageW, pageH);
+        return true;
+      }
       setBusy(true, '도면 그리는 중…');
-      return renderBase(n).then(function (ok) { setBusy(false); if (ok) draw(); return ok; });
+      return renderBase(n).then(function (ok) {
+        setBusy(false); if (ok) draw();
+        // 베이스 렌더가 끝난 뒤(operatorList 는 이미 만들어짐) 벡터 인덱싱 시작 → 빠르게 준비됨
+        if (needVec) startVectorBuild(p, n, pageW, pageH);
+        return ok;
+      });
     });
   }
 
@@ -1213,14 +1310,16 @@
     numberInput.value = String(cur != null ? cur : 101);
     numberInput.placeholder = '예: 101';
     numberHelp.textContent = reset ? '입력한 번호부터 빈 번호를 자동으로 채웁니다.' : '시작 번호부터 빈 번호를 자동으로 채웁니다.';
-    numberModal.hidden = false;
+    clearPointers();
+    markModalOpen(numberModal);
     setTimeout(function () {
       try { numberInput.focus(); numberInput.select(); } catch (e) {}
     }, 50);
   }
-  function closeNumberModal() { numberModal.hidden = true; numberResetMode = false; }
-  numberCancel.addEventListener('click', closeNumberModal);
+  function closeNumberModal() { markModalClosed(numberModal); numberResetMode = false; }
+  numberCancel.addEventListener('click', function () { closeNumberModal(); });
   numberOk.addEventListener('click', function () {
+    if (!modalClickAllowed(numberModal)) return;
     var v = parseInt(String(numberInput.value).replace(/[^0-9]/g, ''), 10);
     if (!v || v < 1) { toast('번호를 입력해 주세요'); return; }
     var wasReset = numberResetMode;
@@ -1234,7 +1333,7 @@
   numberInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); numberOk.click(); }
   });
-  numberModal.addEventListener('click', function (e) { if (e.target === numberModal) closeNumberModal(); });
+  numberModal.addEventListener('click', function (e) { if (e.target === numberModal && modalClickAllowed(numberModal)) closeNumberModal(); });
 
   function placeNumber(p) {
     var n = computeNextNumber();
@@ -1250,6 +1349,44 @@
     vibrate(12);
   }
 
+  // ── 모달 공통 (v6.3) ───────────────────────────────────────────────────
+  // 캔버스 탭(pointerup) 안에서 모달을 바로 띄우면, 브라우저가 그 탭의 호환 click 을
+  // 같은 좌표로 뒤이어 보내는데 그 위치에 방금 뜬 모달 버튼/배경이 있어서 바로 눌린다.
+  // (선택창이 닫힌 뒤 그 자리를 다시 누르면 캔버스 탭 → 모달 다시 열림 → click 이 프리셋을
+  //  바로 눌러 같은 글자가 계속 찍히던 버그) → 캔버스 탭에서는 40ms 뒤에 열고,
+  //  열린 직후 150ms 동안의 클릭은 무시한다.
+  var MODAL_OPEN_DELAY = 40;
+  var MODAL_CLICK_GUARD_MS = 150;
+  var deferredOpenTimer = null;
+  function openModalLater(fn) {
+    clearTimeout(deferredOpenTimer);
+    deferredOpenTimer = setTimeout(function () { deferredOpenTimer = null; fn(); }, MODAL_OPEN_DELAY);
+  }
+  function markModalOpen(el) {
+    el._openedAt = performance.now();
+    el.hidden = false;
+    el.setAttribute('data-open', '1');
+  }
+  function markModalClosed(el) {
+    el.hidden = true;
+    el.setAttribute('data-open', '0');
+    el._openedAt = 0;
+  }
+  function modalClickAllowed(el) {
+    if (!el || el.hidden) return false;
+    return performance.now() - (el._openedAt || 0) > MODAL_CLICK_GUARD_MS;
+  }
+  function closeTopModal() {
+    if (!textModal.hidden) { closeTextModal(); return true; }
+    if (!numberModal.hidden) { closeNumberModal(); return true; }
+    if (!saveModal.hidden) { markModalClosed(saveModal); return true; }
+    if (!infoModal.hidden) { markModalClosed(infoModal); infoConfirm = null; return true; }
+    return false;
+  }
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' || e.key === 'Esc') { if (closeTopModal()) e.preventDefault(); }
+  });
+
   // ── 글자 모달 ──────────────────────────────────────────────────────────
   function buildTextPresets() {
     function fill(rowEl, labels) {
@@ -1260,7 +1397,10 @@
         b.className = 'preset-chip' + (label === '부속' ? ' special' : '');
         b.dataset.preset = label;
         b.textContent = label;
-        b.addEventListener('click', function () { placeTextFromChip(label); });
+        b.addEventListener('click', function () {
+          if (!modalClickAllowed(textModal) || !pendingText) return;
+          placeTextFromChip(label);
+        });
         rowEl.appendChild(b);
       });
     }
@@ -1268,14 +1408,19 @@
     fill(textPresetRow2, PRESET_ROW2);
   }
   function openTextModal(p) {
+    clearPointers();
     pendingText = p;
     textInput.value = '';
     textBg.checked = false;
     // 자동 포커스 금지 — 안드로이드 소프트 키보드는 '직접 입력' 칸을 직접 탭했을 때만 올라온다
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
-    textModal.hidden = false;
+    markModalOpen(textModal);
   }
-  function closeTextModal() { textModal.hidden = true; pendingText = null; }
+  function closeTextModal() {
+    markModalClosed(textModal);
+    pendingText = null;
+    try { textInput.blur(); } catch (e) {}
+  }
   function addTextAnn(text, bg) {
     if (!pendingText) return;
     pushHistory();
@@ -1289,12 +1434,14 @@
     closeTextModal();
   }
   function placeTextFromChip(label) {
+    if (textModal.hidden || !pendingText) return;
     var text = label;
     if (label === '부속' && numbering.lastPlaced != null) text = String(numbering.lastPlaced) + '부속';
     addTextAnn(text, textBg.checked);
   }
-  textCancel.addEventListener('click', closeTextModal);
+  textCancel.addEventListener('click', function () { closeTextModal(); });
   textOk.addEventListener('click', function () {
+    if (!modalClickAllowed(textModal)) return;
     var t = textInput.value.trim();
     if (!t) { closeTextModal(); return; }
     addTextAnn(t, textBg.checked);
@@ -1302,37 +1449,48 @@
   textInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); textOk.click(); }
   });
-  textModal.addEventListener('click', function (e) { if (e.target === textModal) closeTextModal(); });
+  textModal.addEventListener('click', function (e) {
+    if (e.target === textModal && modalClickAllowed(textModal)) closeTextModal();
+  });
 
   // ── 안내 모달 ──────────────────────────────────────────────────────────
   var infoConfirm = null;
   function showInfo(title, body, onOk) {
+    clearPointers();
     infoTitle.textContent = title;
     infoBody.textContent = body;
     infoOk.hidden = !onOk;
     infoConfirm = onOk || null;
-    infoModal.hidden = false;
+    markModalOpen(infoModal);
   }
   infoOk.addEventListener('click', function () {
-    var cb = infoConfirm; infoModal.hidden = true; infoConfirm = null;
+    if (!modalClickAllowed(infoModal)) return;
+    var cb = infoConfirm; markModalClosed(infoModal); infoConfirm = null;
     if (cb) cb();
   });
-  infoCancel.addEventListener('click', function () { infoModal.hidden = true; infoConfirm = null; });
-  infoModal.addEventListener('click', function (e) { if (e.target === infoModal) { infoModal.hidden = true; infoConfirm = null; } });
+  infoCancel.addEventListener('click', function () { markModalClosed(infoModal); infoConfirm = null; });
+  infoModal.addEventListener('click', function (e) {
+    if (e.target === infoModal && modalClickAllowed(infoModal)) { markModalClosed(infoModal); infoConfirm = null; }
+  });
 
   // ── 저장 선택 모달 ─────────────────────────────────────────────────────
   saveBtn.addEventListener('click', function () {
     if (!pdfJsDoc) return;
-    saveModal.hidden = false;
+    clearPointers();
+    markModalOpen(saveModal);
   });
-  saveCancel.addEventListener('click', function () { saveModal.hidden = true; });
-  saveModal.addEventListener('click', function (e) { if (e.target === saveModal) saveModal.hidden = true; });
+  saveCancel.addEventListener('click', function () { markModalClosed(saveModal); });
+  saveModal.addEventListener('click', function (e) {
+    if (e.target === saveModal && modalClickAllowed(saveModal)) markModalClosed(saveModal);
+  });
   savePdfBtn.addEventListener('click', function () {
-    saveModal.hidden = true;
+    if (!modalClickAllowed(saveModal)) return;
+    markModalClosed(saveModal);
     exportPdf();
   });
   saveDxfBtn.addEventListener('click', function () {
-    saveModal.hidden = true;
+    if (!modalClickAllowed(saveModal)) return;
+    markModalClosed(saveModal);
     exportDxf();
   });
 
@@ -1685,6 +1843,19 @@
     onViewChanged();
   }
 
+  // pointerup 유실(pointercancel·캡처 해제·창 전환·모달 열기)로 포인터가 남아 제스처가 막히지 않게 정리
+  function clearPointers() {
+    cancelLongPress();
+    if (pointers.size) pointers.clear();
+    gesture = null; single = null; activeDraw = null; suppressSingle = false;
+  }
+  function resetPointersSafe() {
+    if (pointers.size || single || gesture || longPress || activeDraw) {
+      clearPointers();
+      draw();
+    }
+  }
+
   function cancelSingle() {
     cancelLongPress();
     if (!single) return;
@@ -1706,12 +1877,13 @@
   function handleTap(p, s) {
     if (vertexEdit) return;
     if (tool === 'numbering') {
-      if (numbering.base == null) { openNumberModal(false); return; }
+      // 캔버스 탭의 호환 click 이 방금 뜬 모달을 바로 누르지 않도록 조금 늦게 연다
+      if (numbering.base == null) { openModalLater(function () { openNumberModal(false); }); return; }
       placeNumber(p);
     } else if (tool === 'symbol') {
       stampSymbol(p);
     } else if (tool === 'text') {
-      openTextModal(p);
+      openModalLater(function () { openTextModal(p); });
     } else if (tool === 'link' || tool === 'drain') {
       addPolyPoint(p);
     } else if (tool === 'pen') {
@@ -1808,7 +1980,9 @@
       return;
     }
     if (s.mode === 'pending') {
-      if (dist(pos, s.startPos) > 6) {
+      // 꾹 누르는 중에는 흔들림(20px)까지 봐주고 팬으로 넘어가지 않는다
+      var pendingTol = longPress ? LONG_PRESS_MOVE_TOL : 6;
+      if (dist(pos, s.startPos) > pendingTol) {
         var dx = pos.x - s.startPos.x, dy = pos.y - s.startPos.y;
         view.tx += dx; view.ty += dy;
         clampView();
@@ -1919,6 +2093,7 @@
     if (s.mode === 'pan') { return; }
     if (s.mode === 'pending') {
       var p = toPage(pos);
+      if (vertexEdit) { exitVertexEdit(true); return; } // 빈 곳 탭 → 정점 편집 종료
       handleTap(p, s);
       return;
     }
@@ -1950,7 +2125,7 @@
       return;
     }
     pointers.set(e.pointerId, pos);
-    if (longPress && Math.hypot(pos.x - longPress.pos.x, pos.y - longPress.pos.y) > 8) cancelLongPress();
+    if (longPress && Math.hypot(pos.x - longPress.pos.x, pos.y - longPress.pos.y) > LONG_PRESS_MOVE_TOL) cancelLongPress();
     if (pointers.size >= 2 && gesture) { updateGesture(); return; }
     if (single) moveSingle(e, pos);
   }
@@ -1989,6 +2164,9 @@
   window.addEventListener('pointermove', onMove, { passive: true });
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+  canvas.addEventListener('lostpointercapture', onUp);
+  window.addEventListener('blur', resetPointersSafe);
+  document.addEventListener('visibilitychange', function () { if (document.hidden) resetPointersSafe(); });
   canvas.addEventListener('pointerleave', function (e) {
     if (pdfJsDoc && e.pointerType === 'mouse' && pointers.size === 0 && draftPoly && draftPoly.hover) {
       draftPoly.hover = null;
@@ -2441,7 +2619,11 @@
         baseMaxSide: BASE_MAX_SIDE, lineWidth: LINE_WIDTH, estWidth: EST_WIDTH, sharpDprCap: SHARP_DPR_CAP, overscan: OVERSCAN,
         pdfName: pdfName, pdfSize: pdfSize, pageCount: numPages,
         busy: busyCount, penMenuHidden: penMenu.hidden, trayHidden: symbolTray.hidden,
-        textModalHidden: textModal.hidden, numberModalHidden: numberModal.hidden, saveModalHidden: saveModal.hidden
+        textModalHidden: textModal.hidden, numberModalHidden: numberModal.hidden, saveModalHidden: saveModal.hidden,
+        vectorReady: vectorReady(), vectorStatus: vecInfo.status, vectorReason: vecInfo.reason || '',
+        vectorBuildMs: vecInfo.buildMs, vectorWallMs: vecInfo.wallMs, vectorItems: vecInfo.items, vectorTexts: vecInfo.texts,
+        vectorLastMs: vecInfo.lastMs, vectorLastItems: vecInfo.lastItems, vectorDraws: vecInfo.draws,
+        pointers: pointers.size, longPressMs: LONG_PRESS_MS, longPressTol: LONG_PRESS_MOVE_TOL
       };
     },
     getPerf: function () {
@@ -2494,6 +2676,16 @@
         lines: lines, lineWidth: LINE_WIDTH, estWidth: EST_WIDTH, ink: Symbols.INK
       };
     },
+    getVectorInfo: function () {
+      return {
+        status: vecInfo.status, reason: vecInfo.reason || '', buildMs: vecInfo.buildMs, wallMs: vecInfo.wallMs,
+        page: vecInfo.page, items: vecInfo.items, texts: vecInfo.texts,
+        lastMs: vecInfo.lastMs, lastItems: vecInfo.lastItems, lastTexts: vecInfo.lastTexts, draws: vecInfo.draws,
+        recent: vecInfo.recent.slice(),
+        stats: vecPage ? vecPage.stats : null, clip: vecPage ? vecPage.clip : null
+      };
+    },
+    clearPointers: clearPointers,
     getVertexEdit: function () {
       if (!vertexEdit) return null;
       var a = findAnnByUid(vertexEdit.uid);

@@ -215,6 +215,13 @@ button, select, textarea, input { font-family: inherit; }
   display: flex; align-items: center; justify-content: center;
   padding: 14px; background: rgba(7, 10, 15, .62);
 }
+/* 닫힌 모달은 완전히 숨기고 클릭도 받지 않는다 (v6.3 유령 클릭 방지) */
+.modal[hidden] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+.modal button, .modal textarea, .modal input { touch-action: manipulation; }
 .modal-card {
   width: 100%; max-width: 352px;
   display: flex; flex-direction: column; gap: 11px;
