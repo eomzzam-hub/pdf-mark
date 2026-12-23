@@ -1,5 +1,14 @@
-/* app.js — 현장용 PDF 마킹 PWA v6.1 (100% client-side)
+/* app.js — 현장용 PDF 마킹 PWA v6.2 (100% client-side)
  * PDF.js 로 도면을 보고, 캔버스에 주석을 얹고, pdf-lib / DXF 로 저장.
+ *
+ * v6.2 (실제 Android 폰 DPR3 흐림 버그 긴급 수정):
+ *  - 선명 프레임 DPR 상한 2.0 (메인 캔버스는 DPR3 그대로 → 주석·심볼·얇은 선은 1:1 선명)
+ *    + 오버스캔 1.6× → 1.1× : 폰에서 프레임 픽셀 6.0M → 1.6M (약 4× 빠름)
+ *  - 진행 중인 PDF 렌더는 카메라가 그 프레임의 오버스캔 여유를 넘어 실제로 바뀐 경우에만 취소.
+ *    탭·심볼·넘버링·그리기·도구 전환은 렌더를 취소하지 않는다.
+ *  - 렌더 오류는 console.error 로 남기고 자동 재시도(최대 2회).
+ *  - 선 굵기: 연결관·배수관·NEW-폴리·펜 0.03pt, 추정관거(파란선) 0.06pt (화면·PDF 동일, DXF 그대로)
+ *  - 터치 히트 반경 26 CSS px 고정 (얇은 선도 정점 편집·지우개로 쉽게 잡힘)
  *
  * v6.1:
  *  - 화면 갈라짐(선명 사각형 vs 흐린 바탕) 제거: 손을 멈추면 뷰포트 1.6배 오버스캔
@@ -31,29 +40,32 @@
   // ── 고정 사양 (v6) — 레이어 고유색·굵기, 사용자가 바꿀 수 없음 ──────────
   var SYMBOL_SIZE = 1.0;                  // 실척 (후영리 도면 기준 1.0pt = 실제 _BS_주방 0.87pt급)
   var SYMBOL_COLOR = '#000000';           // 심볼 고정 검정 (DXF ACI 7)
-  var LINE_WIDTH = 0.01;                  // 모든 선 고정 굵기 (pt) — 화면·PDF 모두 0.01pt (DXF 0.01 / NEW 0)
+  var LINE_WIDTH = 0.03;                  // 기본 선 굵기 (pt): 연결관·배수관·NEW-폴리·펜 — 화면·PDF 동일 (DXF 0.01 / NEW 0)
+  var EST_WIDTH = 0.06;                   // 추정관거(파란선) 굵기 (pt): 기본의 2배
   var NUMBER_STYLE = { size: 1.0, color: '#4f1b87', layer: '_HT_배수설비No', aci: 197, trueColor: 0x4f1b87 };
   var TEXT_STYLE   = { size: 0.8, color: '#7F7FFF', layer: '_HT_NEW-TEXT', aci: 171, trueColor: 0x7F7FFF };
   var LINE_STYLES = {
-    'link':     { layer: '_HT_연결관',   aci: 10,  color: '#FF0000', dxfWidth: 0.01, snap: true,  mesh: 'polyline' },
-    'drain':    { layer: '_HT_배수관',   aci: 30,  color: '#FF7F00', dxfWidth: 0.01, snap: true,  mesh: 'polyline' },
-    'est-poly': { layer: '_HT_추정관거', aci: 5,   color: '#0000FF', dxfWidth: 0.01, snap: false, mesh: 'polyline' },
-    'est-pen':  { layer: '_HT_추정관거', aci: 5,   color: '#0000FF', dxfWidth: 0.01, snap: false, mesh: 'pen' },
-    'new-poly': { layer: '_HT_NEW-HOUSE', aci: 140, color: '#00BFFF', dxfWidth: 0, snap: false, mesh: 'polyline' },
-    'new-pen':  { layer: '_HT_NEW-HOUSE', aci: 140, color: '#00BFFF', dxfWidth: 0, snap: false, mesh: 'pen' }
+    'link':     { layer: '_HT_연결관',   aci: 10,  color: '#FF0000', ptWidth: LINE_WIDTH, dxfWidth: 0.01, snap: true,  mesh: 'polyline' },
+    'drain':    { layer: '_HT_배수관',   aci: 30,  color: '#FF7F00', ptWidth: LINE_WIDTH, dxfWidth: 0.01, snap: true,  mesh: 'polyline' },
+    'est-poly': { layer: '_HT_추정관거', aci: 5,   color: '#0000FF', ptWidth: EST_WIDTH,  dxfWidth: 0.01, snap: false, mesh: 'polyline' },
+    'est-pen':  { layer: '_HT_추정관거', aci: 5,   color: '#0000FF', ptWidth: EST_WIDTH,  dxfWidth: 0.01, snap: false, mesh: 'pen' },
+    'new-poly': { layer: '_HT_NEW-HOUSE', aci: 140, color: '#00BFFF', ptWidth: LINE_WIDTH, dxfWidth: 0, snap: false, mesh: 'polyline' },
+    'new-pen':  { layer: '_HT_NEW-HOUSE', aci: 140, color: '#00BFFF', ptWidth: LINE_WIDTH, dxfWidth: 0, snap: false, mesh: 'pen' }
   };
   var PRESET_ROW1 = ['공가', '폐가', '창고', '부속', 'VH', '컨테이너'];
   var PRESET_ROW2 = ['추정관로', '자연방류', '자연배수', '자연수로'];
   var SNAP_TAP_PX = 30;                   // 연결관/배수관 심볼 스냅 탭 반경 (화면 px, 넉넉하게)
+  var HIT_RADIUS_PX = 26;                 // 손가락 히트 반경 (CSS px) — 선이 얇아도 정점 편집·지우개로 쉽게 잡히게 화면 기준 고정
 
-  // 성능 상수
-  var OVERSCAN = 1.6;                     // 뷰포트 1.6배 오버스캔(양옆 30% 여유) 선명 프레임
+  // 성능 상수 (v6.2 — 실제 Android 폰 DPR3 대응)
+  var OVERSCAN = 1.1;                     // 뷰포트 1.1배(양옆 5% 여유)만: 모바일에서 빠르게 선명해지도록
+  var SHARP_DPR_CAP = 2.0;                // 선명 프레임 렌더 DPR 상한 (390×844 폰: 1.1× 기준 약 1.6M px)
   var DETAIL_MAX_PIXELS = 6000000;        // 선명 프레임 1장 픽셀 상한 (RAM 안전)
   var BASE_MAX_SIDE = 4096;               // 전체 페이지 바탕 최대 변 (px)
   var BASE_MAX_PIXELS = 16000000;         // 바탕 캔버스 픽셀 상한 (모바일 RAM 안전)
   var MIP_LEVELS = 3;                     // 3단계 밉맵 (L0 → 1/2 → 1/4)
-  var SHARPEN_DELAY = 70;                 // 선명 프레임 렌더 debounce (ms)
-  var FRAME_ACCEPT_MARGIN = 0.05;         // 기존 프레임을 다시 안 그려도 될 최소 여유(뷰포트 대비)
+  var SHARPEN_DELAY = 60;                 // 선명 프레임 렌더 debounce (ms)
+  var FRAME_ACCEPT_MARGIN = 0;            // 선명 프레임이 뷰포트를 100% 덮으면 다시 안 그린다
   var LONG_PRESS_MS = 1000;               // 정점 편집 진입 꾹 누르기 (ms)
   try {
     if (navigator.deviceMemory && navigator.deviceMemory <= 3) BASE_MAX_PIXELS = 6000000;
@@ -136,8 +148,10 @@
   var baseTaskToken = 0;
   var sharpFrame = null;     // 지금 화면의 선명 프레임 1장 {canvas, view, padX, padY, wCss, hCss, dpr, page, pageW, pageH, ready, ms}
   var detailTask = null;
+  var detailCam = null;      // 진행 중인 선명 프레임 렌더의 카메라 {scale, tx, ty, W, H, padX, padY}
   var detailToken = 0;
   var sharpenTimer = null;
+  var detailRetries = 0;     // 렌더 오류 시 자동 재시도 횟수
   var usageClock = 0;
   var perf = { detailRenders: 0, detailMs: [], baseMs: 0, cancelled: 0 };
 
@@ -171,6 +185,7 @@
   function uid() { return 'u' + (++uidCounter) + '_' + Math.floor(Math.random() * 1e6).toString(36); }
   function lwSize() { return LINE_WIDTH; }
   function lineStyle(kind) { return LINE_STYLES[kind] || null; }
+  function linePtWidth(kind) { var st = LINE_STYLES[kind]; return st ? st.ptWidth : LINE_WIDTH; }
   function kindColor(kind) { var st = lineStyle(kind); return st ? st.color : '#0000FF'; }
   function symById(id) { return Symbols.get(id); }
   function findAnnByUid(u) { for (var i = 0; i < annotations.length; i++) if (annotations[i].uid === u) return annotations[i]; return null; }
@@ -320,12 +335,31 @@
       try { t.cancel(); } catch (e) {}
       perf.cancelled++;
     }
+    detailCam = null;
     detailToken++;
   }
-  function scheduleSharpen(delay) {
-    cancelDetailRender(); // 진행 중이던 낡은 PDF.js 렌더는 즉시 취소
+  // 진행 중(또는 막 완성한) 프레임의 카메라가 지금 화면을 그대로 덮는가?
+  // → 그렇다면 취소하지 않고 완료를 기다린다(폰에서 탭·미세 이동이 렌더를 계속 죽이던 문제 방지).
+  function camStillCovers(cam) {
+    if (!cam || !cam.scale) return false;
+    var s = cssSize(), W = s.w, H = s.h;
+    if (W < 2 || H < 2) return false;
+    if (Math.abs(view.scale - cam.scale) / cam.scale > 0.003) return false;
+    var ratio = view.scale / cam.scale;
+    var x0 = view.tx - (cam.tx + cam.padX) * ratio;
+    var x1 = x0 + (cam.W + 2 * cam.padX) * ratio;
+    var y0 = view.ty - (cam.ty + cam.padY) * ratio;
+    var y1 = y0 + (cam.H + 2 * cam.padY) * ratio;
+    return x0 <= 0.5 && y0 <= 0.5 && x1 >= W - 0.5 && y1 >= H - 0.5;
+  }
+  function requestSharpen(delay) {
     clearTimeout(sharpenTimer);
     sharpenTimer = setTimeout(function () { sharpenTimer = null; runSharpen(); }, delay == null ? SHARPEN_DELAY : delay);
+  }
+  function scheduleSharpen(delay) {
+    // 진행 중인 렌더가 지금 화면을 그대로 덮으면 취소하지 않는다.
+    if (detailTask && !camStillCovers(detailCam)) cancelDetailRender();
+    requestSharpen(delay);
   }
   function sharpenNow() {
     clearTimeout(sharpenTimer);
@@ -334,28 +368,40 @@
     runSharpen();
   }
   function onViewChanged() {
-    cancelDetailRender();
-    clearTimeout(sharpenTimer);
-    sharpenTimer = setTimeout(function () { sharpenTimer = null; runSharpen(); }, SHARPEN_DELAY);
+    // 탭·심볼·넘버링·그리기·도구 전환·제스처 종료 등은 카메라가 실제로 바뀌지 않았으면
+    // 진행 중인 PDF 렌더를 취소하지 않는다.
+    if (detailTask) {
+      if (camStillCovers(detailCam)) return; // 이 렌더가 끝나면 지금 화면을 그대로 덮는다 → 기다린다
+      cancelDetailRender();
+    }
+    // 이미 선명 프레임이 지금 화면을 100% 덮고 배율도 같으면 새 렌더가 필요 없다.
+    if (!baseCoversViewport() && sharpFrame && frameScaleMatches(sharpFrame) && frameCoversViewport(sharpFrame, 0, 0)) return;
+    requestSharpen();
   }
   function runSharpen() {
     if (!pageProxy || !pageW || busyCount > 0) return;
+    // 손가락이 화면에 있는 동안에는 PDF 렌더를 시작하지 않는다.
+    // (느린 폰에서 손가락 사이사이에 렌더가 시작됐다가 다음 move 에 취소되는 반복 → 버벅임·흐림 고착 방지)
+    if (pointers.size > 0) return;
     var s = cssSize();
     if (s.w < 2 || s.h < 2) return;
     if (baseCoversViewport()) { draw(); return; } // 베이스가 1:1 이상이면 이미 선명
-    // 같은 배율의 선명 프레임이 아직 여유 있게 뷰포트를 덮으면 다시 그리지 않는다(0ms).
+    if (detailTask && camStillCovers(detailCam)) return; // 진행 중인 렌더가 곧 지금 화면을 덮는다
+    // 같은 배율의 선명 프레임이 뷰포트를 100% 덮으면 다시 그리지 않는다(0ms).
     if (sharpFrame && frameScaleMatches(sharpFrame) && frameCoversViewport(sharpFrame, FRAME_ACCEPT_MARGIN, FRAME_ACCEPT_MARGIN)) { draw(); return; }
     startFrameRender();
   }
   function startFrameRender() {
     if (!pageProxy || !pageW) return;
-    var s = cssSize(), W = s.w, H = s.h, d = dpr();
+    var s = cssSize(), W = s.w, H = s.h;
     if (W < 2 || H < 2) return;
-    cancelDetailRender(); // 진행 중이던 낡은 렌더는 즉시 취소
+    cancelDetailRender(); // 여기까지 왔다는 것은 진행 중 렌더가 지금 화면을 덮지 못한다는 뜻
     var token = ++detailToken;
     var padX = W * (OVERSCAN - 1) / 2, padY = H * (OVERSCAN - 1) / 2;
     var wCss = W + padX * 2, hCss = H + padY * 2;
-    var dEff = d;
+    // 실제 Android 폰(DPR3)에서도 빠르게: 선명 프레임 렌더 DPR 은 최대 2.0.
+    // 메인 캔버스는 DPR3 그대로라 주석·심볼·얇은 선은 1:1 기기 픽셀로 선명하다.
+    var dEff = Math.min(dpr(), SHARP_DPR_CAP);
     if (wCss * hCss * dEff * dEff > DETAIL_MAX_PIXELS) dEff = Math.sqrt(DETAIL_MAX_PIXELS / (wCss * hCss));
     if (dEff < 0.5) dEff = 0.5;
     var cw = Math.max(2, Math.ceil(wCss * dEff)), ch = Math.max(2, Math.ceil(hCss * dEff));
@@ -365,6 +411,7 @@
     octx.fillStyle = '#ffffff';
     octx.fillRect(0, 0, cw, ch);
     var v0 = { scale: view.scale, tx: view.tx, ty: view.ty };
+    var cam = { scale: v0.scale, tx: v0.tx, ty: v0.ty, W: W, H: H, padX: padX, padY: padY };
     var p0 = pageNum, pw0 = pageW, ph0 = pageH;
     var t0 = performance.now();
     var task;
@@ -373,13 +420,15 @@
       var trans = [1, 0, 0, 1, (v0.tx + padX) * dEff, (v0.ty + padY) * dEff];
       task = pageProxy.render({ canvasContext: octx, viewport: vp, transform: trans, background: '#ffffff' });
     } catch (e) {
-      console.warn('frame render error', e);
+      console.error('frame render error', e);
+      if (detailRetries < 2) { detailRetries++; requestSharpen(300); }
       return;
     }
     perf.detailRenders++;
     detailTask = task;
+    detailCam = cam;
     task.promise.then(function () {
-      if (detailTask === task) detailTask = null;
+      if (detailTask === task) { detailTask = null; detailCam = null; }
       if (token !== detailToken) return;
       // 완성된 오버스캔 프레임 전체를 한 번에 교체 (부분 반영·페더 없음)
       var frame = {
@@ -388,13 +437,21 @@
         ms: Math.round(performance.now() - t0)
       };
       perf.detailMs.push(frame.ms);
+      detailRetries = 0;
       sharpFrame = frame;
       usageClock++;
       draw();
+      // 렌더 완료 사이에 카메라가 조금 더 움직여 이 프레임이 화면을 못 덮으면 바로 다음 프레임을 그린다.
+      if (!frameCoversViewport(frame, 0, 0)) requestSharpen(0);
     }, function (err) {
-      if (detailTask === task) detailTask = null;
+      if (detailTask === task) { detailTask = null; detailCam = null; }
       if (err && err.name === 'RenderingCancelledException') return;
-      console.warn('frame render failed', err);
+      // 조용히 묻지 않는다: 로그 + 자동 재시도(최대 2회) → 흐린 채로 영구 고착 방지
+      console.error('frame render failed', err);
+      if (token === detailToken && detailRetries < 2) {
+        detailRetries++;
+        requestSharpen(300);
+      }
     });
   }
   function renderBase(n) {
@@ -529,7 +586,7 @@
   function drawAnnotation(ctx, a) {
     if (a.type === 'symbol') Symbols.drawOnCanvas(ctx, a);
     else if (a.type === 'polyline') {
-      strokePolyline(ctx, effectivePts(a), kindColor(a.kind), LINE_WIDTH, !!a.closed);    } else if (a.type === 'pen') {
+      strokePolyline(ctx, effectivePts(a), kindColor(a.kind), linePtWidth(a.kind), !!a.closed);    } else if (a.type === 'pen') {
       drawPenStroke(ctx, a, kindColor(a.kind));
     } else if (a.type === 'text') {
       drawTextBox(ctx, a);
@@ -564,7 +621,7 @@
     var p = a.pts;
     if (!p || !p.length) return;
     var col = colorOverride || kindColor(a.kind);
-    var pw = LINE_WIDTH;
+    var pw = linePtWidth(a.kind);
     ctx.save();
     ctx.strokeStyle = col;
     ctx.fillStyle = col;
@@ -647,11 +704,11 @@
     if (!pts.length) return;
     var st = lineStyle(draftPoly.kind);
     var col = kindColor(draftPoly.kind);
-    var lw = LINE_WIDTH;
+    var lw = linePtWidth(draftPoly.kind);
     var hover = draftPoly.hover ? [draftPoly.hover.x, draftPoly.hover.y] : null;
     var disp = trimPolylinePts(pts, draftPoly.startSym, draftPoly.endSym, hover, draftPoly.kind);
 
-    var scrLw = lw; // 완성 선과 같은 굵기(0.01pt)로 미리 보기
+    var scrLw = lw; // 완성 선과 같은 굵기(0.03pt / 추정 0.06pt)로 미리 보기
     ctx.save();
     if (disp.length > 1) {
       ctx.strokeStyle = col;
@@ -926,12 +983,12 @@
       if (!a.uid) a.uid = uid();
       if (a.type === 'polyline') {
         if (!a.kind) a.kind = 'est-poly';
-        a.width = LINE_WIDTH;                         // 고정 굵기 강제
+        a.width = linePtWidth(a.kind);                // 고정 굵기 강제 (연결관·배수관·NEW 0.03 / 추정 0.06)
         a.color = kindColor(a.kind);                  // 고정 레이어 색 강제
         a.closed = !!a.closed;
       } else if (a.type === 'pen') {
         if (!a.kind) a.kind = 'est-pen';
-        a.width = LINE_WIDTH;
+        a.width = linePtWidth(a.kind);
         a.color = kindColor(a.kind);
       } else if (a.type === 'symbol') {
         if (a.rot == null) a.rot = 0;
@@ -1305,12 +1362,12 @@
     if (a.type === 'symbol') return Symbols.hitDistance(a, px, py);
     if (a.type === 'text') return distToBox(px, py, getTextBox(a));
     if (a.type === 'number') return distToBox(px, py, getNumberBox(a));
-    if (a.type === 'polyline') return Math.max(0, distToPolyline(px, py, effectivePts(a)) - LINE_WIDTH / 2);
-    if (a.type === 'pen') return Math.max(0, distToPolyline(px, py, a.pts) - LINE_WIDTH / 2);
+    if (a.type === 'polyline') return Math.max(0, distToPolyline(px, py, effectivePts(a)) - linePtWidth(a.kind) / 2);
+    if (a.type === 'pen') return Math.max(0, distToPolyline(px, py, a.pts) - linePtWidth(a.kind) / 2);
     return Infinity;
   }
   function hitPolyline(px, py, tolPx) {
-    var tol = (tolPx || 24) / view.scale;
+    var tol = (tolPx || HIT_RADIUS_PX) / view.scale;
     var best = null, bestD = tol;
     for (var i = annotations.length - 1; i >= 0; i--) {
       var a = annotations[i];
@@ -1322,7 +1379,7 @@
     return best;
   }
   function hitDraggable(px, py) {
-    var tol = 24 / view.scale;
+    var tol = HIT_RADIUS_PX / view.scale;
     var best = null, bestD = tol;
     for (var i = annotations.length - 1; i >= 0; i--) {
       var a = annotations[i];
@@ -1334,7 +1391,7 @@
     return best;
   }
   function hitAny(px, py) {
-    var tol = 24 / view.scale;
+    var tol = HIT_RADIUS_PX / view.scale;
     var best = null, bestD = tol;
     for (var i = annotations.length - 1; i >= 0; i--) {
       var a = annotations[i];
@@ -1486,7 +1543,7 @@
     annotations.push({
       type: 'polyline', uid: uid(), kind: draftPoly.kind, page: draftPoly.page,
       pts: clonePts(draftPoly.pts), startSym: draftPoly.startSym || null, endSym: draftPoly.endSym || null,
-      width: LINE_WIDTH, color: kindColor(draftPoly.kind), closed: isClosed
+      width: linePtWidth(draftPoly.kind), color: kindColor(draftPoly.kind), closed: isClosed
     });
     draftPoly = null;
     updatePolyBar();
@@ -1512,7 +1569,7 @@
     activeDraw = null;
     if (!ann || !ann.pts || !ann.pts.length) return;
     if (ann.pts.length === 1) ann.pts.push([ann.pts[0][0] + 0.02, ann.pts[0][1] + 0.02]);
-    ann.width = LINE_WIDTH; ann.color = kindColor(ann.kind);
+    ann.width = linePtWidth(ann.kind); ann.color = kindColor(ann.kind);
     pushHistory();
     annotations.push(ann);
     commit();
@@ -1537,7 +1594,7 @@
   }
   function tryEnterVertexEdit(pagePt) {
     if (vertexEdit) return false;
-    var ann = hitPolyline(pagePt.x, pagePt.y, 26);
+    var ann = hitPolyline(pagePt.x, pagePt.y, HIT_RADIUS_PX);
     if (!ann) return false;
     if (single && single.mode === 'pen') { activeDraw = null; }
     if (draftPoly) { draftPoly = null; }
@@ -1557,7 +1614,7 @@
   }
   function hitVertexHandle(ann, px, py) {
     var pts = ann.pts || [];
-    var tol = 24 / view.scale;
+    var tol = HIT_RADIUS_PX / view.scale;
     var best = -1, bestD = tol;
     for (var i = 0; i < pts.length; i++) {
       var d = Math.hypot(pts[i][0] - px, pts[i][1] - py);
@@ -1706,7 +1763,7 @@
     }
     // 연결관·배수관·펜 탭: 그리기 전(유휴)에 1초 꾹 누르면 정점 편집
     if ((tool === 'link' || tool === 'drain' || tool === 'pen') && !draftPoly) {
-      var polyHit = hitPolyline(page.x, page.y, 26);
+      var polyHit = hitPolyline(page.x, page.y, HIT_RADIUS_PX);
       if (polyHit) scheduleLongPress(e.pointerId, pos, page);
     }
     // 지우개: 순수 삭제만 — 끌기/이동 없음, 탭한 대상 삭제
@@ -1727,7 +1784,7 @@
     if (isFreehandPen()) {
       var ann = {
         type: 'pen', uid: uid(), kind: penMode, page: pageNum,
-        pts: [[page.x, page.y]], width: LINE_WIDTH, color: kindColor(penMode)
+        pts: [[page.x, page.y]], width: linePtWidth(penMode), color: kindColor(penMode)
       };
       single = { mode: 'pen', ann: ann, lastCss: pos };
       activeDraw = ann;
@@ -1920,8 +1977,11 @@
       activeDraw = null;
     }
     if (pointers.size === 0) {
-      if (suppressSingle) onViewChanged();
+      var wasSuppressed = suppressSingle;
       suppressSingle = false;
+      // 손을 뗀 뒤: 팬이었든 아니든 지금 화면 기준으로 선명 프레임을 정리한다.
+      // (카메라가 그대로면 onViewChanged 가 아무 것도 쓰지 않는다)
+      if (wasSuppressed || !gesture) onViewChanged();
     }
   }
 
@@ -2047,12 +2107,12 @@
           } else if (a.type === 'polyline') {
             var st = lineStyle(a.kind) || LINE_STYLES['est-poly'];
             var pts = effectivePts(a).map(function (p) { return toPdf(p[0], p[1]); });
-            Symbols.emitPath(PDFLib, page, pts, { stroke: st.color, cap: 'round', join: 'round', close: !!a.closed }, LINE_WIDTH);
+            Symbols.emitPath(PDFLib, page, pts, { stroke: st.color, cap: 'round', join: 'round', close: !!a.closed }, linePtWidth(a.kind));
           } else if (a.type === 'pen') {
             var stp = lineStyle(a.kind) || LINE_STYLES['est-pen'];
             var simp = simplifyPts(a.pts, Math.max(LINE_WIDTH * 0.12, 0.3));
             var ppts = simp.map(function (p) { return toPdf(p[0], p[1]); });
-            Symbols.emitPath(PDFLib, page, ppts, { stroke: stp.color, cap: 'round', join: 'round' }, LINE_WIDTH);
+            Symbols.emitPath(PDFLib, page, ppts, { stroke: stp.color, cap: 'round', join: 'round' }, linePtWidth(a.kind));
           } else if (a.type === 'text') {
             await exportText(PDFLib, doc, page, a, toPdf, vp.width, vp.height, getTextBox(a, vp.width, vp.height));
           } else if (a.type === 'number') {
@@ -2378,7 +2438,7 @@
         baseReady: !!baseLayer, detailCount: (sharpFrame && sharpFrame.ready) ? 1 : 0, sharp: isViewportSharp(), rendering: !!detailTask, drawSource: lastDrawSource,
         mipLevel: lastMipLevel, mipWidths: (baseLayer && baseLayer.levels) ? baseLayer.levels.map(function (l) { return l.canvas.width; }) : [],
         baseWidth: baseLayer ? baseLayer.canvas.width : 0, baseHeight: baseLayer ? baseLayer.canvas.height : 0,
-        baseMaxSide: BASE_MAX_SIDE, lineWidth: LINE_WIDTH,
+        baseMaxSide: BASE_MAX_SIDE, lineWidth: LINE_WIDTH, estWidth: EST_WIDTH, sharpDprCap: SHARP_DPR_CAP, overscan: OVERSCAN,
         pdfName: pdfName, pdfSize: pdfSize, pageCount: numPages,
         busy: busyCount, penMenuHidden: penMenu.hidden, trayHidden: symbolTray.hidden,
         textModalHidden: textModal.hidden, numberModalHidden: numberModal.hidden, saveModalHidden: saveModal.hidden
@@ -2426,12 +2486,12 @@
     },
     getStyles: function () {
       var lines = {};
-      Object.keys(LINE_STYLES).forEach(function (k) { lines[k] = { color: LINE_STYLES[k].color, aci: LINE_STYLES[k].aci, width: LINE_WIDTH, layer: LINE_STYLES[k].layer }; });
+      Object.keys(LINE_STYLES).forEach(function (k) { lines[k] = { color: LINE_STYLES[k].color, aci: LINE_STYLES[k].aci, width: linePtWidth(k), layer: LINE_STYLES[k].layer }; });
       return {
         symbolColor: SYMBOL_COLOR, symbolACIs: Symbols.SYMBOLS.map(function (s) { return s.aci; }),
         number: { color: NUMBER_STYLE.color, size: NUMBER_STYLE.size, aci: NUMBER_STYLE.aci },
         text: { color: TEXT_STYLE.color, size: TEXT_STYLE.size, aci: TEXT_STYLE.aci },
-        lines: lines, lineWidth: LINE_WIDTH, ink: Symbols.INK
+        lines: lines, lineWidth: LINE_WIDTH, estWidth: EST_WIDTH, ink: Symbols.INK
       };
     },
     getVertexEdit: function () {
