@@ -6,7 +6,7 @@ html, body {
   font-family: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   overscroll-behavior: none;
 }
-button, select, textarea { font-family: inherit; }
+button, select, textarea, input { font-family: inherit; }
 [hidden] { display: none !important; }
 
 #app {
@@ -59,8 +59,6 @@ button, select, textarea { font-family: inherit; }
   touch-action: none;
   cursor: crosshair;
 }
-#stage[data-tool="hand"] #canvas { cursor: grab; }
-#stage[data-tool="eraser"] #canvas { cursor: not-allowed; }
 
 #emptyState {
   position: absolute; inset: 0;
@@ -125,19 +123,6 @@ button, select, textarea { font-family: inherit; }
   cursor: pointer; white-space: nowrap;
 }
 .chip.on { background: #2f74ff; color: #fff; }
-.font-step {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px; background: #232b38; border-radius: 8px;
-}
-.font-step button {
-  width: 28px; height: 26px; border: none; border-radius: 6px;
-  background: none; color: #e7edf7; font-size: 16px; font-weight: 800; line-height: 1; cursor: pointer;
-}
-.font-step button:active { background: #2f74ff; }
-.font-step span {
-  min-width: 46px; text-align: center; font-size: 11.5px; font-weight: 800; color: #fff;
-  font-variant-numeric: tabular-nums;
-}
 .danger-link {
   margin-left: auto; background: none; border: none;
   color: #ff8b8b; font-size: 12px; font-weight: 600; text-decoration: underline; cursor: pointer;
@@ -153,12 +138,31 @@ button, select, textarea { font-family: inherit; }
   box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
   white-space: nowrap;
 }
+#stage.pen-active #polyBar { bottom: 66px; }
 #polyBar button {
   border: none; border-radius: 8px; padding: 8px 11px;
   background: #2a3341; color: #e7edf7; font-size: 12.5px; font-weight: 700; cursor: pointer;
 }
 #polyBar button.primary { background: #2f74ff; color: #fff; }
 #polyBar button:disabled { opacity: .4; }
+
+/* 펜 4종 선택 (툴바 바로 위) */
+#penMenu {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 17;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
+  padding: 5px;
+  background: rgba(16, 21, 29, .95);
+  border: 1px solid rgba(255, 255, 255, .16); border-radius: 14px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, .45);
+}
+.pen-opt {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 9px 1px; border: 1.5px solid transparent; border-radius: 9px;
+  background: #232d3b; color: #c9d5e6; font-size: 11px; font-weight: 800;
+  letter-spacing: -0.4px; white-space: nowrap; cursor: pointer;
+}
+.pen-opt.on { background: #1c3e7c; border-color: #4d8dff; color: #fff; }
+.pen-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; box-shadow: 0 0 0 1px rgba(255,255,255,.5); }
 
 /* 토스트 & 로딩 */
 .toast {
@@ -182,30 +186,41 @@ button, select, textarea { font-family: inherit; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* ───────── 심볼 트레이 ───────── */
+/* 대문 회전 안내 */
+#rotateHint {
+  position: absolute; left: 50%; bottom: 78px; transform: translateX(-50%);
+  z-index: 19; pointer-events: none;
+  background: rgba(79, 27, 135, .94); color: #fff;
+  padding: 7px 13px; border-radius: 17px;
+  font-size: 11.5px; font-weight: 700; white-space: nowrap;
+  border: 1px solid rgba(255, 255, 255, .28);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .4);
+}
+
+/* ───────── 심볼 트레이 (8종) ───────── */
 #symbolTray {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 16;
   background: rgba(19, 25, 34, .97);
   border-top: 1px solid rgba(255, 255, 255, .1);
   border-radius: 14px 14px 0 0;
-  padding: 7px 5px 7px;
+  padding: 7px 4px 7px;
   box-shadow: 0 -6px 20px rgba(0, 0, 0, .4);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
 }
 #trayItems {
-  display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px;
 }
 .tray-item {
   position: relative;
   display: flex; align-items: center; justify-content: center;
-  padding: 5px 3px;
+  padding: 5px 2px;
   background: #222b37; color: #dfe7f3;
   border: 1.5px solid transparent; border-radius: 10px;
   cursor: pointer;
 }
-.tray-item svg { width: 100%; height: 46px; display: block; }
+.tray-item svg { width: 100%; height: 42px; display: block; }
 .tray-item .tnum {
-  position: absolute; top: 3px; left: 5px;
+  position: absolute; top: 3px; left: 4px;
   font-size: 8px; font-weight: 800; color: #8ea2bc; line-height: 1; opacity: .85;
 }
 .tray-item.on { background: #1c3e7c; border-color: #4d8dff; color: #fff; }
@@ -220,6 +235,7 @@ button, select, textarea { font-family: inherit; }
   border-top: 1px solid #d5dbe5;
 }
 #toolbar .tool {
+  position: relative;
   flex: 1; min-width: 0;
   display: flex; flex-direction: column; align-items: center; gap: 1px;
   padding: 5px 0 4px;
@@ -230,12 +246,21 @@ button, select, textarea { font-family: inherit; }
 #toolbar .tool svg { width: 23px; height: 23px; }
 #toolbar .tool.active { color: #1c63e3; background: #e8f0ff; }
 #toolbar.disabled .tool { opacity: .35; pointer-events: none; }
+.tab-badge {
+  position: absolute; top: 1px; right: 2px;
+  padding: 1px 4px; border-radius: 7px;
+  background: #4f1b87; color: #fff;
+  font-size: 9px; font-weight: 800; line-height: 1.25;
+  letter-spacing: 0; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px #fff;
+}
+#toolbar .tool.active .tab-badge { background: #4f1b87; }
 
 /* ───────── 모달 ───────── */
 .modal {
   position: fixed; inset: 0; z-index: 60;
   display: flex; align-items: center; justify-content: center;
-  padding: 18px; background: rgba(7, 10, 15, .62);
+  padding: 14px; background: rgba(7, 10, 15, .62);
 }
 .modal-card {
   width: 100%; max-width: 352px;
@@ -245,6 +270,7 @@ button, select, textarea { font-family: inherit; }
   border: 1px solid rgba(255, 255, 255, .1); border-radius: 16px;
   box-shadow: 0 22px 54px rgba(0, 0, 0, .55);
 }
+.modal-card.text-card { max-width: 368px; padding: 14px; }
 .modal-card h3 { margin: 0; font-size: 15px; font-weight: 800; }
 .modal-card textarea {
   width: 100%; resize: none;
@@ -254,12 +280,44 @@ button, select, textarea { font-family: inherit; }
   font-size: 16px; line-height: 1.35; outline: none;
 }
 .modal-card textarea:focus { border-color: #4d8dff; }
+#numberInput {
+  width: 100%; padding: 10px 12px;
+  background: #0f141b; color: #fff;
+  border: 1px solid #344052; border-radius: 10px;
+  font-size: 22px; font-weight: 800; text-align: center; outline: none;
+  letter-spacing: 0.5px; font-variant-numeric: tabular-nums;
+}
+#numberInput:focus { border-color: #4d8dff; }
+.modal-help { margin: 0; font-size: 11.5px; color: #8ea2bc; font-weight: 600; text-align: center; }
+.text-presets { display: flex; flex-direction: column; gap: 5px; }
+.preset-row { display: grid; gap: 4px; }
+#textPresetRow1 { grid-template-columns: repeat(6, 1fr); }
+#textPresetRow2 { grid-template-columns: repeat(4, 1fr); }
+.preset-chip {
+  padding: 9px 1px; border: 1px solid #3a4a63; border-radius: 8px;
+  background: #243147; color: #e9eef7;
+  font-size: 11px; font-weight: 800; letter-spacing: -0.4px;
+  white-space: nowrap; cursor: pointer; text-align: center;
+}
+.preset-chip:active { background: #2f74ff; border-color: #4d8dff; }
+.preset-chip.special { border-color: #6b4ea8; background: #2c2350; }
 .modal-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .check-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #cfd9e8; font-weight: 600; }
 .check-label input { width: 17px; height: 17px; accent-color: #2f74ff; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .modal-card p { margin: 0; font-size: 13px; line-height: 1.55; color: #c8d3e3; }
 
+.save-choices { display: flex; flex-direction: column; gap: 8px; }
+.save-choice {
+  display: flex; flex-direction: column; gap: 3px; text-align: left;
+  padding: 12px 14px; border-radius: 12px;
+  background: #232f42; border: 1px solid #3a4d6a; color: #e9eef7;
+  cursor: pointer;
+}
+.save-choice strong { font-size: 15px; font-weight: 800; }
+.save-choice span { font-size: 11.5px; color: #9fb0c8; font-weight: 600; }
+.save-choice:active { background: #2f74ff; border-color: #4d8dff; }
+
 @media (max-height: 620px) {
-  .tray-item svg { height: 38px; }
+  .tray-item svg { height: 34px; }
 }

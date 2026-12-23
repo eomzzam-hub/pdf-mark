@@ -1,7 +1,7 @@
 {
   "name": "배수설비",
   "short_name": "배수설비",
-  "description": "도면 PDF에 7종 심볼·폴리라인·글자·펜으로 현장 마킹하고 PDF로 저장",
+  "description": "도면 PDF에 넘버링·8종 심볼·연결관·배수관·글자·펜으로 현장 마킹하고 PDF·DXF로 저장",
   "lang": "ko",
   "start_url": "./",
   "scope": "./",
