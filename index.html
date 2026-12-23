@@ -45,41 +45,17 @@
       <label class="big-open-btn" for="fileInput">PDF 열기</label>
     </div>
 
-    <button id="styleBtn" class="fab" type="button" title="색·굵기" hidden>
-      <span id="curColorDot"></span>
-      <span class="fab-label">색·굵기</span>
-    </button>
-
-    <div id="stylePopover" hidden>
-      <div class="pop-row">
-        <span class="pop-label">색</span>
-        <div class="swatches" id="colorSwatches"></div>
-      </div>
-      <div class="size-row" data-key="lw">
-        <div class="size-head">
-          <span class="pop-label">선 굵기</span>
-          <span class="size-val" id="lwVal">0.3 pt</span>
-        </div>
-        <input type="range" id="lwRange" class="rng" min="0" max="1000" step="1" aria-label="선 굵기">
-        <div class="chips" id="lwChips"></div>
-      </div>
-      <div class="size-row" data-key="font">
-        <div class="size-head">
-          <span class="pop-label">글자 크기</span>
-          <span class="size-val" id="fontVal">0.8 pt</span>
-        </div>
-        <input type="range" id="fontRange" class="rng" min="0" max="1000" step="1" aria-label="글자 크기">
-        <div class="chips" id="fontChips"></div>
-      </div>
-      <div class="pop-row end">
-        <button type="button" id="clearAllBtn" class="danger-link">그린 것 모두 지우기</button>
-      </div>
-    </div>
-
     <div id="polyBar" hidden>
       <button type="button" id="polyUndoBtn">한 점 취소</button>
       <button type="button" id="polyCancelBtn">취소</button>
+      <button type="button" id="polyCloseBtn" hidden>닫기(폐합)</button>
       <button type="button" id="polyDoneBtn" class="primary">완료</button>
+    </div>
+
+    <div id="vertexBar" hidden>
+      <span class="vb-label">정점 편집</span>
+      <button type="button" id="vertexDeleteBtn">삭제</button>
+      <button type="button" id="vertexDoneBtn" class="primary">완료</button>
     </div>
 
     <!-- ■ 펜 4종 선택 (툴바 바로 위) -->
@@ -142,7 +118,7 @@
         <div class="preset-row" id="textPresetRow1"></div>
         <div class="preset-row" id="textPresetRow2"></div>
       </div>
-      <textarea id="textInput" rows="2" placeholder="직접 입력 (예: 공사중)" autocomplete="off" spellcheck="false"></textarea>
+      <textarea id="textInput" rows="2" placeholder="직접 입력 (예: 공사중)" autocomplete="off" spellcheck="false" inputmode="text"></textarea>
       <div class="modal-row">
         <label class="check-label"><input type="checkbox" id="textBg"> 흰 배경</label>
       </div>
@@ -158,7 +134,7 @@
     <div class="modal-card">
       <h3 id="numberTitle">시작 번호</h3>
       <input id="numberInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" placeholder="예: 101">
-      <p id="numberHelp" class="modal-help">도면을 탭할 때마다 +1씩 올라갑니다.</p>
+      <p id="numberHelp" class="modal-help">비어 있는 번호부터 자동으로 채워집니다.</p>
       <div class="modal-actions">
         <button type="button" id="numberCancel" class="tbtn">취소</button>
         <button type="button" id="numberOk" class="tbtn primary">확인</button>

@@ -8,7 +8,7 @@
 (function (global) {
   'use strict';
 
-  var INK = '#111111';
+  var INK = '#000000';   // v6: 심볼은 항상 순수 검정 (DXF ACI 7)
   var WHITE = '#ffffff';
   var SHADOW = '#000000';
 
@@ -279,7 +279,7 @@
   // Draw one symbol in canvas page coordinates.
   // ann: {sym, cx, cy, size, color, rot}
   function drawOnCanvas(ctx, ann) {
-    var ops = getOps(ann.sym, ann.color || INK);
+    var ops = getOps(ann.sym, INK);   // 항상 고정 검정
     var scale = ann.size / 100;
     drawOps(ctx, ops, function (lx, ly) { return localToPage(ann, lx, ly); }, scale);
   }
@@ -322,7 +322,7 @@
   // toPdf(x, y) converts viewport(top-left, pt) coords -> pdf-lib page coords.
   function exportToPdf(PDFLib, page, ann, toPdf) {
     var rgb = PDFLib.rgb;
-    var ops = getOps(ann.sym, ann.color || INK);
+    var ops = getOps(ann.sym, INK);   // 항상 고정 검정
     var size = ann.size, scale = size / 100;
     function map(lx, ly) {
       var p = localToPage(ann, lx, ly);
