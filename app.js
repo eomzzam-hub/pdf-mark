@@ -3665,7 +3665,7 @@
     return {
       serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '',
       surveyDate: wlLastSurveyDate || wlToday(),
-      dongri: '', jibun: '', owner: '', building: '', residence: '1세대', toilet: [],
+      dongri: '', jibun: '', owner: '', building: '', residence: '', toilet: [],
       septicCount: '', septic: '', indoor: [], paving: '', roadWidth: '', roadCond: '',
       indoorDrain: '', pipeKind: '', gate: '', yardTap: '', eaves: '', notes: [],
       special: '', oseu: '', jipseu: '', usu: ''
@@ -3743,8 +3743,7 @@
     cols.forEach(function (c) {
       if (!c.surveyDate) c.surveyDate = wlLastSurveyDate || header.surveyDate || wlToday();
       if (!c.manual || typeof c.manual !== 'object' || Array.isArray(c.manual)) c.manual = {};
-      // v13: 아직 손대지 않은 빈 칸의 2.주거현황 기본값은 '1세대' (저장된 값·사용자가 고친 칸은 그대로 유지)
-      if (!c.residence && !c.manual.residence) c.residence = '1세대';
+      // v17: 빈 2.주거현황 칸에는 '1세대'를 자동으로 쓰지 않는다 (빈칸 '+' 유지, 저장된 값은 그대로)
       wlNormalizeCol(c);
     });
     wl = { header: header, cols: cols, customRows: customRows };
@@ -4350,12 +4349,16 @@
       // v14: 2줄 원탭 버튼 — 1줄 세대 [1세대][2세대][3세대] · 2줄 상주인구 [1][2][3][4][입력]
       //  · 탭으로 고르고 [확인]으로 저장(manual.residence=true), 표시·CSV '1세대' / '1세대 / 3명' 형식 유지
       //  · 저장된 '7세대'·'2세대 5명' 같은 기존 값은 그대로 보여 주고, 손대지 않으면 그대로 유지
+      // v17: 빈 칸에서 열면 '1세대'를 미리 선택 — [2] + [확인] → '1세대 2명' (공백 구분)
+      //  · 저장된 값은 손대지 않고 [확인]하면 원래 문구 그대로 유지
       var curRes = String(col.residence || '').trim();
+      var resEmpty = curRes === '';
+      var resTouched = false;
       var mh = curRes.match(/([0-9]+)\s*세대/);
       var mp = curRes.match(/([0-9]+)\s*명/);
       var hhNum = mh ? mh[1] : '';
       var popNum = mp ? mp[1] : '';
-      var resSelHh = ['1', '2', '3'].indexOf(hhNum) >= 0 ? hhNum : '';
+      var resSelHh = resEmpty ? '1' : (['1', '2', '3'].indexOf(hhNum) >= 0 ? hhNum : '');
       var resLegacyHh = (hhNum && !resSelHh) ? (hhNum + '세대') : '';
       var resPopSel = ['1', '2', '3', '4'].indexOf(popNum) >= 0 ? popNum : '';
       var resPopInit = (popNum && !resPopSel) ? popNum : ((!mh && !mp) ? curRes : '');
@@ -4378,7 +4381,7 @@
         if (!resPopCustom && resPopSel) t = resPopSel + '명';
         if (t && /^[0-9]+$/.test(t)) t = t + '명';
         if (t && t.indexOf('세대') >= 0) return t;   // '2세대 5명'처럼 직접 쓴 문구는 그대로 (v13)
-        if (hh && t) return hh + ' / ' + t;
+        if (hh && t) return hh + ' ' + t;
         return hh || t;
       }
       function syncResBtns() {
@@ -4394,7 +4397,7 @@
         var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
         b.dataset.hh = n; b.textContent = n + '세대';
         b.addEventListener('click', function () {
-          resSelHh = n; resLegacyHh = '';
+          resSelHh = n; resLegacyHh = ''; resTouched = true;
           syncResBtns();
         });
         resHhBtns.appendChild(b);
@@ -4403,7 +4406,7 @@
         var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
         b.dataset.pop = n; b.textContent = n;
         b.addEventListener('click', function () {
-          resPopSel = n; resPopCustom = false; resPopIn.value = ''; resPopField.hidden = true;
+          resPopSel = n; resPopCustom = false; resPopIn.value = ''; resPopField.hidden = true; resTouched = true;
           syncResBtns();
         });
         resPopBtns.appendChild(b);
@@ -4411,7 +4414,7 @@
       resPopInputBtn = document.createElement('button'); resPopInputBtn.type = 'button'; resPopInputBtn.className = 'wl-qty-btn';
       resPopInputBtn.dataset.pop = 'input'; resPopInputBtn.textContent = '입력';
       resPopInputBtn.addEventListener('click', function () {
-        resPopCustom = true;
+        resPopCustom = true; resTouched = true;
         resPopField.hidden = false;
         if (resPopIn.value === '' && resPopSel) resPopIn.value = resPopSel;
         syncResBtns();
@@ -4419,7 +4422,7 @@
       });
       resPopBtns.appendChild(resPopInputBtn);
       resPopIn.addEventListener('input', function () {
-        resPopCustom = true; resPopSel = '';
+        resPopCustom = true; resPopSel = ''; resTouched = true;
         syncResBtns();
       });
       wlModalBody.appendChild(resHhLbl);
@@ -4429,7 +4432,7 @@
       wlModalBody.appendChild(resPopField);
       syncResBtns();
       showOk(function () {
-        wlApplyValue(ci, 'residence', resBuildValue());
+        wlApplyValue(ci, 'residence', (!resTouched && !resEmpty) ? curRes : resBuildValue());
       }, function () { wlApplyValue(ci, 'residence', ''); });
 
     } else if (row.type === 'special' && row.kind === 'septic') {
@@ -4705,8 +4708,6 @@
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
       if (k === 'surveyDate' || k === 'manual') continue;
-      // v13: 자동 기본값 '1세대'(manual 아님)는 빈 칸 판정에서 제외
-      if (k === 'residence' && !(col.manual && col.manual.residence)) continue;
       var v = col[k];
       if (Array.isArray(v)) { if (v.length) return false; }
       else if (v && typeof v === 'object') { if (wlRecvText(v)) return false; }
