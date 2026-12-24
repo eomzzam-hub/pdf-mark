@@ -103,6 +103,10 @@ button, select, textarea, input { font-family: inherit; }
 /* v14: 상단 바 7개 컨트롤이 390px에서 한 줄에 편하게 잡히도록 크기 미세 조정 */
 #topbar .tbtn { height: 36px; font-size: 11.5px; padding: 0 5px; }
 #topbar .tb-center .tbtn { padding: 0 2px; font-size: 12px; }
+/* v15: 상단 바 비율 — [자동]/[수동]은 글자에 맞춘 최소 폭, [작업일보]·[사진]은 남은 가운데 폭 정확히 50:50 */
+#topbar .tb-center #autoFillBtn { flex: 0 0 auto; width: auto; padding: 0 7px; }
+#topbar .tb-center #worklogBtn,
+#topbar .tb-center #photoBtn { flex: 1 1 0; min-width: 0; }
 #topbar .tbtn.icon-only { width: 44px; padding: 0; }
 /* v14: 자동/수동 자동입력 토글 — 자동: 연한 초록 활성 / 수동: 호박색 흐린 표시 */
 #autoFillBtn.is-auto { background: #DCFCE7; border-color: #86EFAC; color: #166534; }
