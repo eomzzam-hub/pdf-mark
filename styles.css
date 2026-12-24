@@ -568,6 +568,12 @@ button, select, textarea, input { font-family: inherit; }
 .wl-qty-field input:focus { border-color: var(--accent-border); }
 .wl-qty-unit { font-size: 14px; font-weight: 800; color: var(--accent-text); flex: 0 0 auto; }
 
+/* v13: 주거현황 [1][2][3][4][입력] 5칸 · 인접도로폭 [2]~[6][입력] 6칸 · 상태 [양호][보통][불량] 3칸 한 줄 */
+.wl-qty-btns.cols-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.wl-qty-btns.cols-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.wl-opt-grid.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wl-res-pp-row span { flex: 0 0 auto; }
+
 /* v8: 복사 모드 플로팅 바 */
 #wlCopyBar {
   position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);

@@ -3609,7 +3609,7 @@
     return {
       serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '',
       surveyDate: wlLastSurveyDate || wlToday(),
-      dongri: '', jibun: '', owner: '', building: '', residence: '', toilet: [],
+      dongri: '', jibun: '', owner: '', building: '', residence: '1세대', toilet: [],
       septicCount: '', septic: '', indoor: [], paving: '', roadWidth: '', roadCond: '',
       indoorDrain: '', pipeKind: '', gate: '', yardTap: '', eaves: '', notes: [],
       special: '', oseu: '', jipseu: '', usu: ''
@@ -3676,6 +3676,7 @@
               else if (v && typeof v === 'object') c[k] = JSON.parse(JSON.stringify(v));
               else if (v != null) c[k] = String(v);
             });
+            if (src.residence === undefined && c.manual && c.manual.residence) c.residence = '';
             cols.push(c);
           }
         }
@@ -3686,6 +3687,8 @@
     cols.forEach(function (c) {
       if (!c.surveyDate) c.surveyDate = wlLastSurveyDate || header.surveyDate || wlToday();
       if (!c.manual || typeof c.manual !== 'object' || Array.isArray(c.manual)) c.manual = {};
+      // v13: 아직 손대지 않은 빈 칸의 2.주거현황 기본값은 '1세대' (저장된 값·사용자가 고친 칸은 그대로 유지)
+      if (!c.residence && !c.manual.residence) c.residence = '1세대';
       wlNormalizeCol(c);
     });
     wl = { header: header, cols: cols, customRows: customRows };
@@ -4288,27 +4291,86 @@
       showOk(function () { wlApplyValue(ci, key, selected.slice()); }, function () { wlApplyValue(ci, key, []); });
 
     } else if (row.type === 'special' && row.kind === 'residence') {
-      var curRes = col.residence || '';
+      // v13: [1][2][3][4][입력] 빠른 선택 (v8 받이 개수 EA 버튼 패턴, 한 줄 5칸) + 상주인구(명) 선택 입력
+      var curRes = String(col.residence || '').trim();
       var mh = curRes.match(/([0-9]+)\s*세대/);
       var mp = curRes.match(/([0-9]+)\s*명/);
-      var rowEl = document.createElement('div'); rowEl.className = 'wl-field-row';
-      var hhIn = document.createElement('input'); hhIn.type = 'text'; hhIn.inputMode = 'numeric'; hhIn.placeholder = '세대'; hhIn.value = mh ? mh[1] : '';
-      var lbl1 = document.createElement('span'); lbl1.textContent = '세대 /';
-      var ppIn = document.createElement('input'); ppIn.type = 'text'; ppIn.inputMode = 'numeric'; ppIn.placeholder = '상주인구'; ppIn.value = mp ? mp[1] : '';
-      var lbl2 = document.createElement('span'); lbl2.textContent = '명';
-      rowEl.appendChild(hhIn); rowEl.appendChild(lbl1); rowEl.appendChild(ppIn); rowEl.appendChild(lbl2);
-      wlModalBody.appendChild(rowEl);
+      var quickM = curRes.match(/^([1-4])\s*세대(\s*\/\s*[0-9]+\s*명)?$/);
+      var resSel = quickM ? quickM[1] : '';
+      var resCustom = !resSel && curRes !== '';
+      var resBtns = document.createElement('div'); resBtns.className = 'wl-qty-btns cols-5 wl-res-btns';
+      var resField = document.createElement('div'); resField.className = 'wl-qty-field wl-res-field'; resField.hidden = !resCustom;
+      var resIn = document.createElement('input'); resIn.type = 'text'; resIn.className = 'wl-res-input';
+      resIn.inputMode = 'text'; resIn.autocomplete = 'off'; resIn.spellcheck = false;
+      resIn.placeholder = '직접 입력 (예: 7, 2세대 5명)';
+      resIn.value = resCustom ? curRes : '';
+      resField.appendChild(resIn);
+      var resInputBtn = null;
+      var ppRow = document.createElement('div'); ppRow.className = 'wl-field-row wl-res-pp-row';
+      var ppLblA = document.createElement('span'); ppLblA.textContent = '상주인구';
+      var ppIn = document.createElement('input'); ppIn.type = 'text'; ppIn.inputMode = 'numeric';
+      ppIn.className = 'wl-res-pp'; ppIn.placeholder = '선택'; ppIn.value = mp ? mp[1] : '';
+      ppIn.autocomplete = 'off'; ppIn.spellcheck = false;
+      var ppLblB = document.createElement('span'); ppLblB.textContent = '명';
+      ppRow.appendChild(ppLblA); ppRow.appendChild(ppIn); ppRow.appendChild(ppLblB);
+      function resDigits() { return String(ppIn.value).replace(/[^0-9]/g, ''); }
+      function resBuildValue() {
+        var pp = resDigits();
+        var t = String(resIn.value || '').trim();
+        if (resCustom || t !== '') {
+          if (!t) return resSel ? (resSel + '세대' + (pp ? ' / ' + pp + '명' : '')) : (pp ? (pp + '명') : '');
+          if (/^[0-9]+$/.test(t)) return t + '세대' + (pp ? ' / ' + pp + '명' : '');
+          if (t.indexOf('명') >= 0) return t;   // '2세대 5명'처럼 직접 쓴 문구는 그대로
+          if (pp && /세대$/.test(t)) return t + ' / ' + pp + '명';
+          return t;
+        }
+        if (resSel) return resSel + '세대' + (pp ? ' / ' + pp + '명' : '');
+        if (pp) return (mh ? (mh[1] + '세대 / ') : '') + pp + '명';
+        return curRes;
+      }
+      function syncResBtns() {
+        Array.prototype.forEach.call(resBtns.children, function (b) {
+          if (b === resInputBtn) b.classList.toggle('on', resCustom || resIn.value.trim() !== '');
+          else b.classList.toggle('on', !resCustom && b.dataset.hh === resSel);
+        });
+      }
+      ['1', '2', '3', '4'].forEach(function (n) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
+        b.dataset.hh = n; b.textContent = n;
+        b.addEventListener('click', function () {
+          // v13: 한 번 탭으로 즉시 적용 + manual 표시 (자동입력이 덮어쓰지 않음)
+          var pp = resDigits();
+          wlApplyValue(ci, 'residence', n + '세대' + (pp ? ' / ' + pp + '명' : ''));
+          closeWlModal();
+        });
+        resBtns.appendChild(b);
+      });
+      resInputBtn = document.createElement('button'); resInputBtn.type = 'button'; resInputBtn.className = 'wl-qty-btn';
+      resInputBtn.dataset.hh = 'input'; resInputBtn.textContent = '입력';
+      resInputBtn.addEventListener('click', function () {
+        resCustom = true;
+        resField.hidden = false;
+        if (resIn.value === '' && resSel) resIn.value = resSel;
+        syncResBtns();
+        try { resIn.focus(); } catch (e) {}
+      });
+      resBtns.appendChild(resInputBtn);
+      resIn.addEventListener('input', function () {
+        resCustom = true; resSel = '';
+        syncResBtns();
+      });
+      wlModalBody.appendChild(resBtns);
+      wlModalBody.appendChild(resField);
+      wlModalBody.appendChild(ppRow);
+      syncResBtns();
       showOk(function () {
-        var hh = String(hhIn.value).replace(/[^0-9]/g, '');
-        var pp = String(ppIn.value).replace(/[^0-9]/g, '');
-        wlApplyValue(ci, 'residence', [hh ? (hh + '세대') : '', pp ? (pp + '명') : ''].filter(Boolean).join(' / '));
+        wlApplyValue(ci, 'residence', resBuildValue());
       }, function () { wlApplyValue(ci, 'residence', ''); });
 
-    } else if (row.type === 'special' && (row.kind === 'septic' || row.kind === 'roadWidth')) {
-      var isSeptic = row.kind === 'septic';
-      var numKey = isSeptic ? 'septicCount' : 'roadWidth';
-      var numUnit = isSeptic ? '개' : 'm';
-      var optKey = isSeptic ? 'septic' : 'roadCond';
+    } else if (row.type === 'special' && row.kind === 'septic') {
+      var numKey = 'septicCount';
+      var numUnit = '개';
+      var optKey = 'septic';
       var rowEl2 = document.createElement('div'); rowEl2.className = 'wl-field-row';
       var numIn = document.createElement('input');
       numIn.type = 'text'; numIn.inputMode = 'decimal'; numIn.placeholder = '( )' + numUnit;
@@ -4334,6 +4396,82 @@
       }, function () {
         var patch = {}; patch[numKey] = ''; patch[optKey] = '';
         wlCommitSpecial(ci, key, patch);
+      });
+
+    } else if (row.type === 'special' && row.kind === 'roadWidth') {
+      // v13: 도로폭 [2][3][4][5][6][입력] 한 줄 + 상태 [양호][보통][불량] 한 줄 (저장값 roadWidth='4', roadCond='양호' → 표시 '4m · 양호')
+      var rwVal = String(col.roadWidth || '').trim();
+      var rwSel = ['2', '3', '4', '5', '6'].indexOf(rwVal) >= 0 ? rwVal : '';
+      var rwCustom = rwVal !== '' && !rwSel;
+      var rwCond = wlStripNum(col.roadCond || '');
+      if (['양호', '보통', '불량'].indexOf(rwCond) < 0) rwCond = '';
+      var rwBtns = document.createElement('div'); rwBtns.className = 'wl-qty-btns cols-6 wl-road-btns';
+      var rwField = document.createElement('div'); rwField.className = 'wl-qty-field wl-road-field'; rwField.hidden = !rwCustom;
+      var rwIn = document.createElement('input'); rwIn.type = 'text'; rwIn.className = 'wl-road-input';
+      rwIn.inputMode = 'decimal'; rwIn.autocomplete = 'off'; rwIn.spellcheck = false;
+      rwIn.placeholder = '직접 입력 (예: 3.5)';
+      rwIn.value = rwCustom ? rwVal : '';
+      var rwUnit = document.createElement('span'); rwUnit.className = 'wl-qty-unit'; rwUnit.textContent = 'm';
+      rwField.appendChild(rwIn); rwField.appendChild(rwUnit);
+      var rwInputBtn = null;
+      function syncRwBtns() {
+        Array.prototype.forEach.call(rwBtns.children, function (b) {
+          if (b === rwInputBtn) b.classList.toggle('on', rwCustom || rwIn.value.trim() !== '');
+          else b.classList.toggle('on', !rwCustom && b.dataset.w === rwSel);
+        });
+      }
+      ['2', '3', '4', '5', '6'].forEach(function (n) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
+        b.dataset.w = n; b.textContent = n;
+        b.addEventListener('click', function () {
+          rwSel = n; rwCustom = false; rwIn.value = ''; rwField.hidden = true; syncRwBtns();
+        });
+        rwBtns.appendChild(b);
+      });
+      rwInputBtn = document.createElement('button'); rwInputBtn.type = 'button'; rwInputBtn.className = 'wl-qty-btn';
+      rwInputBtn.dataset.w = 'input'; rwInputBtn.textContent = '입력';
+      rwInputBtn.addEventListener('click', function () {
+        rwCustom = true;
+        rwField.hidden = false;
+        if (rwIn.value === '' && rwSel) rwIn.value = rwSel;
+        syncRwBtns();
+        try { rwIn.focus(); } catch (e) {}
+      });
+      rwBtns.appendChild(rwInputBtn);
+      rwIn.addEventListener('input', function () {
+        var d = String(rwIn.value).replace(/[^0-9.]/g, '');
+        if (rwIn.value !== d) rwIn.value = d;
+        rwSel = ''; rwCustom = true; syncRwBtns();
+      });
+      wlModalBody.appendChild(rwBtns);
+      wlModalBody.appendChild(rwField);
+      syncRwBtns();
+      var rwCondLbl = document.createElement('div'); rwCondLbl.className = 'wl-rec-label'; rwCondLbl.textContent = '도로 상태';
+      wlModalBody.appendChild(rwCondLbl);
+      var rwCondGrid = document.createElement('div'); rwCondGrid.className = 'wl-opt-grid cols-3 wl-road-cond';
+      ['양호', '보통', '불량'].forEach(function (c) {
+        var b = wlOptionButton(c, rwCond === c, function () {
+          rwCond = c;
+          Array.prototype.forEach.call(rwCondGrid.children, function (el) { el.classList.toggle('on', el === b); });
+        });
+        b.dataset.cond = c;
+        rwCondGrid.appendChild(b);
+      });
+      wlModalBody.appendChild(rwCondGrid);
+      showOk(function () {
+        var nv;
+        if (rwCustom || String(rwIn.value || '').trim() !== '') {
+          nv = String(rwIn.value).replace(/[^0-9.]/g, '');
+          var di = nv.indexOf('.');
+          if (di >= 0) nv = nv.slice(0, di + 1) + nv.slice(di + 1).replace(/\./g, '');
+          if (nv.charAt(0) === '.') nv = '0' + nv;
+          nv = nv.replace(/\.+$/, '');
+        } else {
+          nv = rwSel;
+        }
+        wlCommitSpecial(ci, 'roadWidth', { roadWidth: nv, roadCond: rwCond });
+      }, function () {
+        wlCommitSpecial(ci, 'roadWidth', { roadWidth: '', roadCond: '' });
       });
 
     } else if (row.type === 'recv') {
@@ -4502,6 +4640,8 @@
     for (var i = 0; i < keys.length; i++) {
       var k = keys[i];
       if (k === 'surveyDate' || k === 'manual') continue;
+      // v13: 자동 기본값 '1세대'(manual 아님)는 빈 칸 판정에서 제외
+      if (k === 'residence' && !(col.manual && col.manual.residence)) continue;
       var v = col[k];
       if (Array.isArray(v)) { if (v.length) return false; }
       else if (v && typeof v === 'object') { if (wlRecvText(v)) return false; }
