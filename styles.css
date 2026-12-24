@@ -589,20 +589,23 @@ button, select, textarea, input { font-family: inherit; }
 .wl-del-row-card h3 { color: var(--text); }
 
 /* ───────── v10: 사진 촬영 모달 (앱 자체 카메라) ───────── */
-.photo-card { max-width: 340px; gap: 9px; max-height: calc(100dvh - 28px); overflow-y: auto; }
+/* v12: 사진 촬영 창을 휴대폰 화면 폭에 꽉 차게 확대 (좌우 여백 4px, 4:3 뷰파인더·큰 버튼 유지) */
+#photoModal { padding: 4px; }
+.photo-card { width: calc(100vw - 8px); max-width: 560px; padding: 12px 10px; gap: 8px; max-height: calc(100dvh - 8px); overflow-y: auto; }
 .photo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.photo-house-label { font-size: 11px; font-weight: 800; color: var(--text-mute); }
-.photo-house-input { font-size: 17px; font-weight: 800; letter-spacing: 0.3px; }
+.photo-head h3 { font-size: 17px; }
+.photo-house-label { font-size: 12px; font-weight: 800; color: var(--text-mute); }
+.photo-house-input { font-size: 18px; font-weight: 800; letter-spacing: 0.3px; }
 .photo-btns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 .photo-btn {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
-  min-width: 0; min-height: 78px; padding: 12px 4px;
-  border-radius: 13px; border: 1.5px solid var(--accent-border);
+  min-width: 0; min-height: 86px; padding: 14px 6px;
+  border-radius: 14px; border: 1.5px solid var(--accent-border);
   background: var(--accent-soft); color: var(--accent-text); cursor: pointer;
 }
-.photo-btn strong { font-size: 16px; font-weight: 800; letter-spacing: -0.3px; white-space: nowrap; }
+.photo-btn strong { font-size: 20px; font-weight: 800; letter-spacing: -0.4px; white-space: nowrap; }
 .photo-btn:active { filter: brightness(.95); }
-.photo-cnt { min-height: 13px; font-size: 11px; font-weight: 700; color: var(--accent-text); }
+.photo-cnt { min-height: 15px; font-size: 12.5px; font-weight: 700; color: var(--accent-text); }
 .photo-card .modal-actions { justify-content: center; }
 /* v11: 뷰파인더 = 정확히 4:3 가로 고정, 핀치줌 가능(touch-action:none) */
 .photo-cam {

@@ -1289,6 +1289,10 @@
     pdfBytes = bytes;
     pdfName = name || 'drawing.pdf';
     pdfSize = size || bytes.length;
+    // v12: PDF마다 자기 전용 작업일보를 다시 불러온다 (없으면 빈 작업일보부터)
+    wl = null;
+    loadWorklog();
+    if (worklogOpen) renderWorklog();
     annotations = []; history = []; redoStack = []; draftPoly = null; activeDraw = null; single = null; gesture = null; rotating = null;
     vertexEdit = null; cancelLongPress();
     numbering = { base: null, lastPlaced: null };
@@ -3522,7 +3526,14 @@
   //  · 고정 설정 4개(조사자/조사일자/처리구역/처리분구)는 설정 모달 + CSV, 표에는 표시 안 함
   //  · 표 행: 일련번호·도엽번호·동/리·지번·도로명 주소·조사일자·상호/세대주·1~14·(+행 추가)·받이 3종
   //  · 선택값 앞 번호(1. 등) 제거 저장/표시/CSV · 완료 열 색 + 같은 행 탭 복사(0.5초 꾹 = 편집)
+  // v12: 작업일보를 PDF 파일별로 분리 저장 (마킹 storageKey()와 같은 키 규칙)
+  //  · 기존 전역 v1 데이터는 처음 연 PDF의 v2 키로 1회만 안전 이관 (원본 v1은 백업으로 그대로 유지)
   var WL_STORAGE_KEY = 'pdfmark:worklog:v1';
+  var WL_MIGRATED_KEY = 'pdfmark:worklog:v1_migrated';
+  function wlStorageKey() {
+    if (!pdfName) return '';
+    return 'pdfmark:worklog:v2|' + pdfName + '|' + pdfSize;
+  }
   var WL_MIN_COLS = 5;
   var WL_RECV_MATS = ['콘크리트', 'PE', 'PVC', '주철', '벽돌', '기타'];
   var WL_RECV_STATES = ['양호', '보통', '불량'];
@@ -3624,7 +3635,17 @@
     var customRows = [];
     var loadedLastDate = '';
     try {
-      var raw = localStorage.getItem(WL_STORAGE_KEY);
+      var wlKey = wlStorageKey();
+      var raw = wlKey ? localStorage.getItem(wlKey) : null;
+      if (!raw && wlKey) {
+        // v12: 아직 이 PDF의 v2 작업일보가 없고 전역 v1이 아직 이관 전이면 → 지금 연 PDF로 1회 이관
+        var legacy = localStorage.getItem(WL_STORAGE_KEY);
+        if (legacy && !localStorage.getItem(WL_MIGRATED_KEY)) {
+          try { localStorage.setItem(wlKey, legacy); } catch (e1) {}
+          try { localStorage.setItem(WL_MIGRATED_KEY, '1'); } catch (e1) {}
+          raw = legacy;
+        }
+      }
       if (raw) {
         var data = JSON.parse(raw);
         if (data && data.header) {
@@ -3671,8 +3692,10 @@
   }
   function saveWorklog() {
     if (!wl) return;
+    var wlKey = wlStorageKey();
+    if (!wlKey) return;   // v12: 아직 연 PDF가 없으면 메모리 상태만 유지
     try {
-      localStorage.setItem(WL_STORAGE_KEY, JSON.stringify({
+      localStorage.setItem(wlKey, JSON.stringify({
         v: 2, header: wl.header, cols: wl.cols,
         customRows: wl.customRows || [], lastSurveyDate: wlLastSurveyDate || ''
       }));
@@ -4606,7 +4629,9 @@
     var noteFound = [], otherFound = [];
     for (var k = 0; k < texts.length; k++) {
       var tk = wlStripNum(texts[k]).trim();
-      if (WL_NOTE_OPTS.indexOf(tk) >= 0) { if (noteFound.indexOf(tk) < 0) noteFound.push(tk); }
+      // v12: '저지대'가 들어간 글자(저지대·저지대2m·저지대 1.5m…)는 13.비고 '저지대-(M)'로만 (중복 제거, 14.특이사항에 넣지 않음)
+      if (tk.indexOf('저지대') >= 0) { if (noteFound.indexOf('저지대-(M)') < 0) noteFound.push('저지대-(M)'); }
+      else if (WL_NOTE_OPTS.indexOf(tk) >= 0) { if (noteFound.indexOf(tk) < 0) noteFound.push(tk); }
       else if (otherFound.indexOf(texts[k]) < 0) otherFound.push(texts[k]);
     }
     if (!manual.notes) put('notes', noteFound);
