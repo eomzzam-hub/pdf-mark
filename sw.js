@@ -1,5 +1,5 @@
 /* sw.js — 오프라인 캐시 (앱 껍데기 + 번들 라이브러리) */
-var CACHE = 'pdf-markup-v15';
+var CACHE = 'pdf-markup-v16';
 var ASSETS = [
   './',
   './index.html',
@@ -17,7 +17,15 @@ var ASSETS = [
 
 self.addEventListener('install', function (e) {
   e.waitUntil(
-    caches.open(CACHE).then(function (c) { return c.addAll(ASSETS); }).then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then(function (c) {
+      // v16: HTTP max-age 캐시(600초)에 걸린 낡은 응답이 아니라 서버 원본을 다시 받아 저장한다
+      return Promise.all(ASSETS.map(function (url) {
+        return fetch(new Request(url, { cache: 'reload' })).then(function (res) {
+          if (!res || !res.ok) throw new Error('asset fetch failed: ' + url);
+          return c.put(url, res);
+        });
+      }));
+    }).then(function () { return self.skipWaiting(); })
   );
 });
 

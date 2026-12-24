@@ -2142,14 +2142,16 @@
     resetPhotoZoom();
   }
   function photoConstraintsFor(deviceId) {
+    // v16: 미리보기(getUserMedia) 화각을 저장 사진(ImageCapture 4:3 센서)과 1:1 맞춘다
+    //      — 1순위 hi 는 4:3(1920x1440, aspectRatio ideal 4/3), 거부되면 크기/비율 없는 lo 로 재시도
     if (deviceId) {
       return {
-        hi: { video: { deviceId: { exact: deviceId }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false },
+        hi: { video: { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } }, audio: false },
         lo: { video: { deviceId: { exact: deviceId } }, audio: false }
       };
     }
     return {
-      hi: { video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false },
+      hi: { video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } }, audio: false },
       lo: { video: { facingMode: { ideal: 'environment' } }, audio: false }
     };
   }
@@ -2206,13 +2208,25 @@
     return !!(photoStream && photoVideo && photoVideo.videoWidth > 0 && photoVideo.videoHeight > 0 &&
       photoVideo.readyState >= 2 && !photoVideo.paused);
   }
+  // ── v16: 미리보기 스트림이 사진보다 넓은 비율(예: 16:9 스트림 + 4:3 센서 사진)이면
+  //    화면(4:3 cover 뷰파인더)에 보이는 좁은 화각에 맞춰 사진을 중앙 추가 크롭할 배율을 돌려준다.
+  //    사진 4000x3000(4:3) + 16:9 스트림 → 1.333/1.778 = 0.75 (3000x2250 중앙 크롭)
+  //    사진도 미리보기도 4:3 이면 1 (추가 축소 없음, 센서 4:3 전체 화각 저장)
+  function photoPreviewMatchScale(photoW, photoH, videoW, videoH) {
+    if (!(photoW > 0 && photoH > 0 && videoW > 0 && videoH > 0)) return 1;
+    var pr = photoW / photoH, vr = videoW / videoH;
+    if (vr > pr + 0.1) return pr / vr;
+    return 1;
+  }
   // ── v11: 정확한 4:3 가로 중앙 크롭(미리보기 object-fit: cover와 1:1) + 디지털 줌 배율 ──
-  function computePhotoCrop(srcW, srcH, zoom) {
+  //    v16: fovScale(≤1) 은 미리보기 화각 일치용 추가 중앙 크롭 배율(생략 시 1 = 기존과 동일)
+  function computePhotoCrop(srcW, srcH, zoom, fovScale) {
     var sw, sh;
     if (srcW / srcH > PHOTO_ASPECT) { sh = srcH; sw = sh * PHOTO_ASPECT; }
     else { sw = srcW; sh = sw / PHOTO_ASPECT; }
     var z = Math.max(1, zoom || 1);
-    sw = sw / z; sh = sh / z;
+    var fs = (typeof fovScale === 'number' && fovScale > 0 && fovScale < 1) ? fovScale : 1;
+    sw = sw / z * fs; sh = sh / z * fs;
     var sx = Math.max(0, (srcW - sw) / 2);
     var sy = Math.max(0, (srcH - sh) / 2);
     return { sx: sx, sy: sy, sw: sw, sh: sh };
@@ -2252,7 +2266,11 @@
       function renderFrom(src, srcW, srcH, path) {
         try {
           var dz = photoDigitZoom();
-          var crop = computePhotoCrop(srcW, srcH, dz);
+          // v16: takePhoto() 사진이 미리보기 스트림보다 좁은 화각이면(16:9 미리보기 + 4:3 사진)
+          //      화면에 보인 영역과 같게 중앙 추가 크롭. video 프레임 대체 경로는 이미 화면 그 자체라 불필요.
+          var vw = photoVideo ? photoVideo.videoWidth : 0, vh = photoVideo ? photoVideo.videoHeight : 0;
+          var fovScale = (path === 'imagecapture') ? photoPreviewMatchScale(srcW, srcH, vw, vh) : 1;
+          var crop = computePhotoCrop(srcW, srcH, dz, fovScale);
           var out = photoOutputSize(crop.sw);
           var cv = document.createElement('canvas');
           cv.width = out.w; cv.height = out.h;
@@ -2263,6 +2281,7 @@
           cv.toBlob(function (b) {
             if (!b) { finish(null); return; }
             finish({ blob: b, path: path, srcW: srcW, srcH: srcH, outW: out.w, outH: out.h, zoom: dz,
+              fovScale: fovScale, videoW: vw, videoH: vh,
               hwZoom: photoZoomMode === 'hardware' ? photoZoom : null });
           }, 'image/jpeg', 0.98);
         } catch (e) { finish(null); }
@@ -2326,7 +2345,8 @@
       updatePhotoModal();
       photoLastCapture = {
         name: fname, w: res.outW, h: res.outH, bytes: res.blob.size, path: res.path,
-        zoom: res.zoom, hwZoom: res.hwZoom, srcW: res.srcW, srcH: res.srcH
+        zoom: res.zoom, hwZoom: res.hwZoom, srcW: res.srcW, srcH: res.srcH,
+        fovScale: res.fovScale, videoW: res.videoW, videoH: res.videoH
       };
       // 촬영 즉시 다운로드 — 확인창 없음, 크롬을 떠나지 않음
       var url = URL.createObjectURL(res.blob);
@@ -5213,11 +5233,13 @@
       };
     },
     getLastPhoto: function () { return photoLastCapture ? JSON.parse(JSON.stringify(photoLastCapture)) : null; },
-    photoCropBox: function (srcW, srcH, zoom) {
-      var c = computePhotoCrop(srcW, srcH, zoom);
+    photoCropBox: function (srcW, srcH, zoom, videoW, videoH) {
+      var fs = (videoW && videoH) ? photoPreviewMatchScale(srcW, srcH, videoW, videoH) : 1;
+      var c = computePhotoCrop(srcW, srcH, zoom, fs);
       var o = photoOutputSize(c.sw);
-      return { sx: c.sx, sy: c.sy, sw: c.sw, sh: c.sh, outW: o.w, outH: o.h, ratio: o.w / o.h };
+      return { sx: c.sx, sy: c.sy, sw: c.sw, sh: c.sh, outW: o.w, outH: o.h, ratio: o.w / o.h, fovScale: fs };
     },
+    photoPreviewMatchScale: photoPreviewMatchScale,
     getSheetBoxes: function () { return JSON.parse(JSON.stringify(sheetBoxes)); },
     getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key, val: wlCopy.val } : null; },
     getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
