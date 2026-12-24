@@ -140,6 +140,9 @@
   // v7 DOM
   var worklogBtn = $('#worklogBtn');
   var worklogBtnLabel = $('#worklogBtnLabel');
+  // v14 DOM (상단 자동/수동 자동입력 토글)
+  var autoFillBtn = $('#autoFillBtn');
+  var autoFillBtnLabel = $('#autoFillBtnLabel');
   // v9 DOM (사진)
   var photoBtn = $('#photoBtn');
   var photoModal = $('#photoModal');
@@ -3530,6 +3533,39 @@
   //  · 기존 전역 v1 데이터는 처음 연 PDF의 v2 키로 1회만 안전 이관 (원본 v1은 백업으로 그대로 유지)
   var WL_STORAGE_KEY = 'pdfmark:worklog:v1';
   var WL_MIGRATED_KEY = 'pdfmark:worklog:v1_migrated';
+  // v14: 상단 [자동] ↔ [수동] 토글 — 심볼·글자 → 작업일보 자동입력 ON/OFF
+  //  · localStorage pdfmark:autoFill:v1 ('auto' 기본 | 'manual')
+  //  · 수동일 때는 자동입력을 건너뛰고 이미 저장된 작업일보 값은 절대 지우지 않는다.
+  var AUTO_FILL_KEY = 'pdfmark:autoFill:v1';
+  var autoFillMode = 'auto';
+  try { var afSaved = localStorage.getItem(AUTO_FILL_KEY); if (afSaved === 'manual' || afSaved === 'auto') autoFillMode = afSaved; } catch (e) {}
+  function autoFillOn() { return autoFillMode !== 'manual'; }
+  function applyAutoFillUi() {
+    if (!autoFillBtn) return;
+    var on = autoFillOn();
+    if (autoFillBtnLabel) autoFillBtnLabel.textContent = on ? '자동' : '수동';
+    autoFillBtn.classList.toggle('is-auto', on);
+    autoFillBtn.classList.toggle('is-manual', !on);
+    autoFillBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    autoFillBtn.title = on ? '자동 입력 ON (심볼 → 작업일보)' : '수동 모드 (심볼 자동 입력 안 함)';
+  }
+  function setAutoFillMode(mode) {
+    var next = (mode === 'manual') ? 'manual' : 'auto';
+    if (next === autoFillMode) return;
+    autoFillMode = next;
+    try { localStorage.setItem(AUTO_FILL_KEY, autoFillMode); } catch (e) {}
+    applyAutoFillUi();
+    if (autoFillOn()) {
+      // 다시 자동으로 켜면 지금까지 찍어 둔 심볼·글자를 작업일보에 반영(직접 고친 칸은 유지)
+      if (wl) { wlLinkNumbering(); wlAutoFillAll(); if (worklogOpen) renderWorklog(); }
+    } else if (worklogOpen) {
+      renderWorklog();
+    }
+    toast(autoFillOn() ? '자동 입력 ON (심볼 → 작업일보)' : '수동 모드 (심볼 자동 입력 안 함)');
+    vibrate(8);
+  }
+  if (autoFillBtn) autoFillBtn.addEventListener('click', function () { setAutoFillMode(autoFillOn() ? 'manual' : 'auto'); });
+  applyAutoFillUi();
   function wlStorageKey() {
     if (!pdfName) return '';
     return 'pdfmark:worklog:v2|' + pdfName + '|' + pdfSize;
@@ -4291,77 +4327,86 @@
       showOk(function () { wlApplyValue(ci, key, selected.slice()); }, function () { wlApplyValue(ci, key, []); });
 
     } else if (row.type === 'special' && row.kind === 'residence') {
-      // v13: [1][2][3][4][입력] 빠른 선택 (v8 받이 개수 EA 버튼 패턴, 한 줄 5칸) + 상주인구(명) 선택 입력
+      // v14: 2줄 원탭 버튼 — 1줄 세대 [1세대][2세대][3세대] · 2줄 상주인구 [1][2][3][4][입력]
+      //  · 탭으로 고르고 [확인]으로 저장(manual.residence=true), 표시·CSV '1세대' / '1세대 / 3명' 형식 유지
+      //  · 저장된 '7세대'·'2세대 5명' 같은 기존 값은 그대로 보여 주고, 손대지 않으면 그대로 유지
       var curRes = String(col.residence || '').trim();
       var mh = curRes.match(/([0-9]+)\s*세대/);
       var mp = curRes.match(/([0-9]+)\s*명/);
-      var quickM = curRes.match(/^([1-4])\s*세대(\s*\/\s*[0-9]+\s*명)?$/);
-      var resSel = quickM ? quickM[1] : '';
-      var resCustom = !resSel && curRes !== '';
-      var resBtns = document.createElement('div'); resBtns.className = 'wl-qty-btns cols-5 wl-res-btns';
-      var resField = document.createElement('div'); resField.className = 'wl-qty-field wl-res-field'; resField.hidden = !resCustom;
-      var resIn = document.createElement('input'); resIn.type = 'text'; resIn.className = 'wl-res-input';
-      resIn.inputMode = 'text'; resIn.autocomplete = 'off'; resIn.spellcheck = false;
-      resIn.placeholder = '직접 입력 (예: 7, 2세대 5명)';
-      resIn.value = resCustom ? curRes : '';
-      resField.appendChild(resIn);
-      var resInputBtn = null;
-      var ppRow = document.createElement('div'); ppRow.className = 'wl-field-row wl-res-pp-row';
-      var ppLblA = document.createElement('span'); ppLblA.textContent = '상주인구';
-      var ppIn = document.createElement('input'); ppIn.type = 'text'; ppIn.inputMode = 'numeric';
-      ppIn.className = 'wl-res-pp'; ppIn.placeholder = '선택'; ppIn.value = mp ? mp[1] : '';
-      ppIn.autocomplete = 'off'; ppIn.spellcheck = false;
-      var ppLblB = document.createElement('span'); ppLblB.textContent = '명';
-      ppRow.appendChild(ppLblA); ppRow.appendChild(ppIn); ppRow.appendChild(ppLblB);
-      function resDigits() { return String(ppIn.value).replace(/[^0-9]/g, ''); }
+      var hhNum = mh ? mh[1] : '';
+      var popNum = mp ? mp[1] : '';
+      var resSelHh = ['1', '2', '3'].indexOf(hhNum) >= 0 ? hhNum : '';
+      var resLegacyHh = (hhNum && !resSelHh) ? (hhNum + '세대') : '';
+      var resPopSel = ['1', '2', '3', '4'].indexOf(popNum) >= 0 ? popNum : '';
+      var resPopInit = (popNum && !resPopSel) ? popNum : ((!mh && !mp) ? curRes : '');
+      var resPopCustom = resPopInit !== '';
+      var resHhLbl = document.createElement('div'); resHhLbl.className = 'wl-rec-label'; resHhLbl.textContent = '세대';
+      var resHhBtns = document.createElement('div'); resHhBtns.className = 'wl-qty-btns cols-3 wl-res-btns';
+      var resPopLbl = document.createElement('div'); resPopLbl.className = 'wl-rec-label'; resPopLbl.textContent = '상주인구';
+      var resPopBtns = document.createElement('div'); resPopBtns.className = 'wl-qty-btns cols-5 wl-res-pop-btns';
+      var resPopField = document.createElement('div'); resPopField.className = 'wl-qty-field wl-res-field'; resPopField.hidden = !resPopCustom;
+      var resPopIn = document.createElement('input'); resPopIn.type = 'text'; resPopIn.className = 'wl-res-input';
+      resPopIn.inputMode = 'text'; resPopIn.autocomplete = 'off'; resPopIn.spellcheck = false;
+      resPopIn.placeholder = '직접 입력 (예: 5)';
+      resPopIn.value = resPopInit;
+      var resPopUnit = document.createElement('span'); resPopUnit.className = 'wl-qty-unit'; resPopUnit.textContent = '명';
+      resPopField.appendChild(resPopIn); resPopField.appendChild(resPopUnit);
+      var resPopInputBtn = null;
       function resBuildValue() {
-        var pp = resDigits();
-        var t = String(resIn.value || '').trim();
-        if (resCustom || t !== '') {
-          if (!t) return resSel ? (resSel + '세대' + (pp ? ' / ' + pp + '명' : '')) : (pp ? (pp + '명') : '');
-          if (/^[0-9]+$/.test(t)) return t + '세대' + (pp ? ' / ' + pp + '명' : '');
-          if (t.indexOf('명') >= 0) return t;   // '2세대 5명'처럼 직접 쓴 문구는 그대로
-          if (pp && /세대$/.test(t)) return t + ' / ' + pp + '명';
-          return t;
-        }
-        if (resSel) return resSel + '세대' + (pp ? ' / ' + pp + '명' : '');
-        if (pp) return (mh ? (mh[1] + '세대 / ') : '') + pp + '명';
-        return curRes;
+        var hh = resSelHh ? (resSelHh + '세대') : resLegacyHh;
+        var t = resPopCustom ? String(resPopIn.value || '').trim() : '';
+        if (!resPopCustom && resPopSel) t = resPopSel + '명';
+        if (t && /^[0-9]+$/.test(t)) t = t + '명';
+        if (t && t.indexOf('세대') >= 0) return t;   // '2세대 5명'처럼 직접 쓴 문구는 그대로 (v13)
+        if (hh && t) return hh + ' / ' + t;
+        return hh || t;
       }
       function syncResBtns() {
-        Array.prototype.forEach.call(resBtns.children, function (b) {
-          if (b === resInputBtn) b.classList.toggle('on', resCustom || resIn.value.trim() !== '');
-          else b.classList.toggle('on', !resCustom && b.dataset.hh === resSel);
+        Array.prototype.forEach.call(resHhBtns.children, function (b) {
+          b.classList.toggle('on', b.dataset.hh === resSelHh);
+        });
+        Array.prototype.forEach.call(resPopBtns.children, function (b) {
+          if (b === resPopInputBtn) b.classList.toggle('on', resPopCustom);
+          else b.classList.toggle('on', !resPopCustom && b.dataset.pop === resPopSel);
         });
       }
+      ['1', '2', '3'].forEach(function (n) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
+        b.dataset.hh = n; b.textContent = n + '세대';
+        b.addEventListener('click', function () {
+          resSelHh = n; resLegacyHh = '';
+          syncResBtns();
+        });
+        resHhBtns.appendChild(b);
+      });
       ['1', '2', '3', '4'].forEach(function (n) {
         var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn';
-        b.dataset.hh = n; b.textContent = n;
+        b.dataset.pop = n; b.textContent = n;
         b.addEventListener('click', function () {
-          // v13: 한 번 탭으로 즉시 적용 + manual 표시 (자동입력이 덮어쓰지 않음)
-          var pp = resDigits();
-          wlApplyValue(ci, 'residence', n + '세대' + (pp ? ' / ' + pp + '명' : ''));
-          closeWlModal();
+          resPopSel = n; resPopCustom = false; resPopIn.value = ''; resPopField.hidden = true;
+          syncResBtns();
         });
-        resBtns.appendChild(b);
+        resPopBtns.appendChild(b);
       });
-      resInputBtn = document.createElement('button'); resInputBtn.type = 'button'; resInputBtn.className = 'wl-qty-btn';
-      resInputBtn.dataset.hh = 'input'; resInputBtn.textContent = '입력';
-      resInputBtn.addEventListener('click', function () {
-        resCustom = true;
-        resField.hidden = false;
-        if (resIn.value === '' && resSel) resIn.value = resSel;
+      resPopInputBtn = document.createElement('button'); resPopInputBtn.type = 'button'; resPopInputBtn.className = 'wl-qty-btn';
+      resPopInputBtn.dataset.pop = 'input'; resPopInputBtn.textContent = '입력';
+      resPopInputBtn.addEventListener('click', function () {
+        resPopCustom = true;
+        resPopField.hidden = false;
+        if (resPopIn.value === '' && resPopSel) resPopIn.value = resPopSel;
         syncResBtns();
-        try { resIn.focus(); } catch (e) {}
+        try { resPopIn.focus(); } catch (e) {}
       });
-      resBtns.appendChild(resInputBtn);
-      resIn.addEventListener('input', function () {
-        resCustom = true; resSel = '';
+      resPopBtns.appendChild(resPopInputBtn);
+      resPopIn.addEventListener('input', function () {
+        resPopCustom = true; resPopSel = '';
         syncResBtns();
       });
-      wlModalBody.appendChild(resBtns);
-      wlModalBody.appendChild(resField);
-      wlModalBody.appendChild(ppRow);
+      wlModalBody.appendChild(resHhLbl);
+      wlModalBody.appendChild(resHhBtns);
+      wlModalBody.appendChild(resPopLbl);
+      wlModalBody.appendChild(resPopBtns);
+      wlModalBody.appendChild(resPopField);
       syncResBtns();
       showOk(function () {
         wlApplyValue(ci, 'residence', resBuildValue());
@@ -4718,6 +4763,7 @@
   }
   function wlAutoValEq(a, b) { return JSON.stringify(wlNormAutoVal(a)) === JSON.stringify(wlNormAutoVal(b)); }
   function wlAutoFillForCol(ci) {
+    if (!autoFillOn()) return false;   // v14: 수동 모드에서는 심볼·글자 자동입력 안 함 (저장된 값 유지)
     var col = wl.cols[ci];
     if (!col) return false;
     var S = String(col.serial || '').trim();
@@ -4779,7 +4825,7 @@
     return changed;
   }
   function wlAutoFillAll() {
-    if (!wl) return false;
+    if (!wl || !autoFillOn()) return false;
     var changed = false;
     for (var i = 0; i < wl.cols.length; i++) if (wlAutoFillForCol(i)) changed = true;
     if (changed) saveWorklog();
@@ -5067,6 +5113,7 @@
         pointers: pointers.size, longPressMs: LONG_PRESS_MS, longPressTol: LONG_PRESS_MOVE_TOL,
         dragHoldMs: DRAG_HOLD_MS, dragHoldTol: DRAG_HOLD_TOL, dragArmed: !!(single && single.mode === 'drag' && single.armed),
         singleMode: single ? single.mode : '', rowDeleteHoldMs: ROW_DELETE_HOLD_MS,
+        autoFill: autoFillOn(), autoFillMode: autoFillMode,
         wlDelRowModalHidden: wlDelRowModal ? wlDelRowModal.hidden : true,
         photoModalHidden: photoModal ? photoModal.hidden : true
       };

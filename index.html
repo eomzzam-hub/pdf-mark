@@ -28,7 +28,7 @@
     </div>
   </div>
 
-  <!-- ■ 상단 바 (v10: 3열 — 좌 [열기] | 가운데 [작업일보][사진] | 우 [↩][↪][저장], 다크 버튼 제거) -->
+  <!-- ■ 상단 바 (v14: 3열 — 좌 [열기] | 가운데 [자동][작업일보][사진] | 우 [↩][↪][저장]) -->
   <header id="topbar">
     <div class="tb-group tb-left">
       <label class="tbtn accent open-label" id="openLabel">
@@ -39,6 +39,7 @@
       <select id="pageSelect" aria-label="페이지" hidden></select>
     </div>
     <div class="tb-center">
+      <button id="autoFillBtn" class="tbtn auto-fill-btn is-auto" type="button" title="자동 입력 ON (심볼 → 작업일보)" aria-label="자동/수동 자동입력 전환" aria-pressed="true"><span id="autoFillBtnLabel">자동</span></button>
       <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
       <button id="photoBtn" class="tbtn" type="button" title="사진" aria-label="사진"><span>사진</span></button>
     </div>
