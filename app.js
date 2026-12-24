@@ -151,6 +151,12 @@
   var photoClose = $('#photoClose');
   var photoVideo = $('#photoVideo');
   var photoCamMsg = $('#photoCamMsg');
+  // v11 DOM (사진: 4:3 뷰파인더 · 줌 배지 · 렌즈 토글)
+  var photoCam = $('#photoCam');
+  var photoZoomBadge = $('#photoZoomBadge');
+  var photoLensToggle = $('#photoLensToggle');
+  var photoLens05 = $('#photoLens05');
+  var photoLens1 = $('#photoLens1');
   var numPrefixEnabled = $('#numPrefixEnabled');
   var numPrefixInput = $('#numPrefixInput');
   var numUnitHundred = $('#numUnitHundred');
@@ -1944,12 +1950,28 @@
     exportDxf();
   });
 
-  // ── 사진 촬영 (v10: 앱 자체 카메라 — 탭 한 번으로 촬영·즉시 저장, 확인창 없음) ──
+  // ── 사진 촬영 (v11: 4:3 가로 고정 뷰파인더 · 미리보기=저장 1:1 WYSIWYG 크롭 · ImageCapture 고화질 · 핀치줌/0.5x·1x 렌즈) ──
   var PHOTO_COUNTS_KEY = 'pdfmark:photoCounts:v1';
+  var PHOTO_ASPECT = 4 / 3;
+  var PHOTO_ZOOM_DIGITAL_MAX = 4.0;
+  var PHOTO_ZOOM_HW_MIN_INTERVAL = 80;
   var photoCounts = {};
   var photoStream = null;
   var photoStarting = false;
   var photoShotBusy = false;
+  var photoZoom = 1;
+  var photoZoomMode = 'digital';    // 'hardware' | 'digital'
+  var photoZoomHw = null;           // {min, max, step}
+  var photoHwTimer = null;
+  var photoHwLast = 0;
+  var photoPointers = {};           // pointerId -> {x, y} (뷰파인더 위 손가락)
+  var photoPinch = null;            // {id1, id2, dist, zoom}
+  var photoLensList = [];           // 후면 videoinput 장치들
+  var photoLensWide = null;         // 0.5x 초광각 장치
+  var photoLensMain = null;         // 1x 기본 장치
+  var photoLensActive = '1';        // '1' | '0.5'
+  var photoLensRequest = null;      // 다음 startPhotoCamera에서 요청할 deviceId
+  var photoLastCapture = null;
   function loadPhotoCounts() {
     try {
       var raw = localStorage.getItem(PHOTO_COUNTS_KEY);
@@ -1978,6 +2000,125 @@
     if (msg) { photoCamMsg.textContent = msg; photoCamMsg.hidden = false; }
     else { photoCamMsg.hidden = true; photoCamMsg.textContent = ''; }
   }
+  function photoVideoTrack() {
+    if (!photoStream || !photoStream.getVideoTracks) return null;
+    var ts = photoStream.getVideoTracks();
+    return (ts && ts.length) ? ts[0] : null;
+  }
+  function photoZoomLimits() {
+    if (photoZoomMode === 'hardware' && photoZoomHw) return { min: photoZoomHw.min, max: photoZoomHw.max };
+    return { min: 1, max: PHOTO_ZOOM_DIGITAL_MAX };
+  }
+  function updatePhotoZoomUI() {
+    if (photoZoomBadge) photoZoomBadge.textContent = photoZoom.toFixed(1) + 'x';
+    if (photoLensToggle) {
+      photoLensToggle.hidden = !(photoLensList.length >= 2 && photoLensWide && photoLensMain);
+      if (photoLens05) photoLens05.classList.toggle('on', photoLensActive === '0.5');
+      if (photoLens1) photoLens1.classList.toggle('on', photoLensActive !== '0.5');
+    }
+  }
+  function applyPhotoHwZoom(val) {
+    var tr = photoVideoTrack();
+    if (!tr || !tr.applyConstraints) return;
+    try {
+      var pr = tr.applyConstraints({ advanced: [{ zoom: val }] });
+      if (pr && pr.catch) pr.catch(function () {});
+    } catch (e) {}
+  }
+  function setPhotoZoom(z) {
+    var lim = photoZoomLimits();
+    z = clamp(z, lim.min, lim.max);
+    photoZoom = Math.round(z * 100) / 100;
+    if (photoZoomMode === 'hardware') {
+      if (photoVideo) photoVideo.style.transform = '';
+      var now = performance.now();
+      if (photoHwTimer) { clearTimeout(photoHwTimer); photoHwTimer = null; }
+      if (now - photoHwLast >= PHOTO_ZOOM_HW_MIN_INTERVAL) {
+        photoHwLast = now;
+        applyPhotoHwZoom(photoZoom);
+      } else {
+        photoHwTimer = setTimeout(function () {
+          photoHwTimer = null; photoHwLast = performance.now();
+          applyPhotoHwZoom(photoZoom);
+        }, PHOTO_ZOOM_HW_MIN_INTERVAL - (now - photoHwLast));
+      }
+    } else if (photoVideo) {
+      // 디지털 줌: 미리보기는 CSS scale, 저장 사진은 같은 배율의 중앙 크롭(computePhotoCrop)
+      photoVideo.style.transform = photoZoom > 1.0001 ? 'scale(' + photoZoom + ')' : '';
+    }
+    updatePhotoZoomUI();
+  }
+  function resetPhotoZoom() {
+    if (photoHwTimer) { clearTimeout(photoHwTimer); photoHwTimer = null; }
+    photoHwLast = 0;
+    photoZoom = 1;
+    photoZoomMode = 'digital';
+    photoZoomHw = null;
+    photoPointers = {};
+    photoPinch = null;
+    if (photoVideo) { try { photoVideo.style.transform = ''; } catch (e) {} }
+    updatePhotoZoomUI();
+  }
+  function detectPhotoZoomSupport() {
+    var tr = photoVideoTrack();
+    var caps = null;
+    try { caps = tr && tr.getCapabilities ? tr.getCapabilities() : null; } catch (e) { caps = null; }
+    if (caps && caps.zoom && typeof caps.zoom.max === 'number' && caps.zoom.max > 1) {
+      photoZoomMode = 'hardware';
+      photoZoomHw = {
+        min: (typeof caps.zoom.min === 'number') ? caps.zoom.min : 1,
+        max: caps.zoom.max,
+        step: (typeof caps.zoom.step === 'number' && caps.zoom.step > 0) ? caps.zoom.step : 0.1
+      };
+    } else {
+      photoZoomMode = 'digital';
+      photoZoomHw = null;
+    }
+  }
+  function refreshPhotoLenses() {
+    photoLensList = []; photoLensWide = null; photoLensMain = null;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) { updatePhotoZoomUI(); return; }
+    navigator.mediaDevices.enumerateDevices().then(function (list) {
+      if (photoModal.hidden) return;
+      var vids = (list || []).filter(function (d) { return d && d.kind === 'videoinput'; });
+      // 전면 카메라(front/user/selfie)는 제외 — 후면 카메라만
+      var rear = vids.filter(function (d) { return !/front|user|selfie|전면/i.test(String(d.label || '')); });
+      if (rear.length < 2) {
+        photoLensList = rear;
+        photoLensWide = null;
+        photoLensMain = rear[0] || null;
+      } else {
+        var wide = null;
+        for (var i = 0; i < rear.length; i++) {
+          if (/wide|ultra|0\.5|0\.6/i.test(String(rear[i].label || ''))) { wide = rear[i]; break; }
+        }
+        if (!wide) wide = rear[1];
+        var main = null;
+        for (var j = 0; j < rear.length; j++) { if (rear[j] !== wide) { main = rear[j]; break; } }
+        photoLensList = rear.slice();
+        photoLensWide = wide;
+        photoLensMain = main;
+      }
+      var sid = '';
+      try { var tr = photoVideoTrack(); var st = tr && tr.getSettings ? tr.getSettings() : null; sid = (st && st.deviceId) ? st.deviceId : ''; } catch (e) {}
+      if (photoLensWide && photoLensMain) {
+        if (photoLensRequest && photoLensWide.deviceId && photoLensRequest === photoLensWide.deviceId) photoLensActive = '0.5';
+        else if (photoLensRequest && photoLensMain.deviceId && photoLensRequest === photoLensMain.deviceId) photoLensActive = '1';
+        else if (sid && photoLensWide.deviceId && sid === photoLensWide.deviceId) photoLensActive = '0.5';
+        else photoLensActive = '1';
+      } else photoLensActive = '1';
+      updatePhotoZoomUI();
+    }).catch(function () { updatePhotoZoomUI(); });
+  }
+  function switchPhotoLens(kind) {
+    var target = kind === '0.5' ? photoLensWide : photoLensMain;
+    if (!target || !target.deviceId) return;
+    if (photoLensActive === kind && photoStream) return;
+    photoLensRequest = target.deviceId;
+    photoLensActive = kind;
+    updatePhotoZoomUI();
+    startPhotoCamera();   // 기존 트랙은 stopPhotoCamera에서 먼저 정지
+  }
   function stopPhotoCamera() {
     photoStarting = false;
     if (photoVideo) {
@@ -1991,6 +2132,19 @@
       } catch (e) {}
       photoStream = null;
     }
+    resetPhotoZoom();
+  }
+  function photoConstraintsFor(deviceId) {
+    if (deviceId) {
+      return {
+        hi: { video: { deviceId: { exact: deviceId }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false },
+        lo: { video: { deviceId: { exact: deviceId } }, audio: false }
+      };
+    }
+    return {
+      hi: { video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false },
+      lo: { video: { facingMode: { ideal: 'environment' } }, audio: false }
+    };
   }
   function startPhotoCamera() {
     stopPhotoCamera();
@@ -1999,8 +2153,8 @@
       setPhotoCamMsg('이 브라우저에서는 카메라를 열 수 없어요. 크롬에서 https 주소로 열어 주세요.');
       return;
     }
-    var hi = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false };
-    var lo = { video: { facingMode: { ideal: 'environment' } }, audio: false };
+    var reqId = photoLensRequest;
+    var cons = photoConstraintsFor(reqId);
     photoStarting = true;
     function attach(stream) {
       if (photoModal.hidden) {
@@ -2015,6 +2169,9 @@
         try { var pr = photoVideo.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
       }
       setPhotoCamMsg('');
+      detectPhotoZoomSupport();
+      setPhotoZoom(1);
+      refreshPhotoLenses();
     }
     function fail(err) {
       photoStarting = false;
@@ -2025,29 +2182,123 @@
       else if (name === 'NotReadableError') setPhotoCamMsg('다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 열어 주세요.');
       else setPhotoCamMsg('카메라를 열 수 없어요. (' + (name || '오류') + ')');
     }
-    navigator.mediaDevices.getUserMedia(hi).then(attach, function () {
+    // 고해상도 → 기본 해상도 → (렌즈 지정 실패 시) 기본 후면 카메라 순으로 시도
+    navigator.mediaDevices.getUserMedia(cons.hi).then(attach, function () {
       if (photoModal.hidden) { photoStarting = false; return; }
-      // 고해상도가 안 되면 기본 해상도로 다시 시도
-      navigator.mediaDevices.getUserMedia(lo).then(attach, fail);
+      navigator.mediaDevices.getUserMedia(cons.lo).then(attach, function (e2) {
+        if (photoModal.hidden) { photoStarting = false; return; }
+        if (reqId) {
+          photoLensRequest = null;
+          photoLensActive = '1';
+          navigator.mediaDevices.getUserMedia(photoConstraintsFor(null).lo).then(attach, fail);
+        } else fail(e2);
+      });
     }).catch(function (e) { fail(e); });
   }
   function photoFrameReady() {
     return !!(photoStream && photoVideo && photoVideo.videoWidth > 0 && photoVideo.videoHeight > 0 &&
       photoVideo.readyState >= 2 && !photoVideo.paused);
   }
-  function snapPhotoFrameBlob() {
-    return new Promise(function (resolve) {
-      var vw = photoVideo.videoWidth, vh = photoVideo.videoHeight;
-      var cv = document.createElement('canvas');
-      cv.width = vw; cv.height = vh;
-      var c = cv.getContext('2d');
-      c.fillStyle = '#ffffff'; c.fillRect(0, 0, vw, vh);
-      c.drawImage(photoVideo, 0, 0, vw, vh);
-      var done = false;
-      function fin(b) { if (!done) { done = true; resolve(b); } }
-      try { cv.toBlob(fin, 'image/jpeg', 0.95); } catch (e) { fin(null); }
-      setTimeout(function () { fin(null); }, 4000);
+  // ── v11: 정확한 4:3 가로 중앙 크롭(미리보기 object-fit: cover와 1:1) + 디지털 줌 배율 ──
+  function computePhotoCrop(srcW, srcH, zoom) {
+    var sw, sh;
+    if (srcW / srcH > PHOTO_ASPECT) { sh = srcH; sw = sh * PHOTO_ASPECT; }
+    else { sw = srcW; sh = sw / PHOTO_ASPECT; }
+    var z = Math.max(1, zoom || 1);
+    sw = sw / z; sh = sh / z;
+    var sx = Math.max(0, (srcW - sw) / 2);
+    var sy = Math.max(0, (srcH - sh) / 2);
+    return { sx: sx, sy: sy, sw: sw, sh: sh };
+  }
+  function photoOutputSize(cropW) {
+    // 4의 배수로 맞춰 w:h가 정확히 4:3 정수가 되게 한다 (찌그러짐 0)
+    var outW = Math.max(4, Math.round(cropW / 4) * 4);
+    var outH = Math.round(outW * 3 / 4);
+    return { w: outW, h: outH };
+  }
+  function photoDigitZoom() { return photoZoomMode === 'hardware' ? 1 : Math.max(1, photoZoom); }
+  function decodePhotoImg(blob) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(blob);
+      var img = new Image();
+      img.onload = function () { try { URL.revokeObjectURL(url); } catch (e) {} resolve(img); };
+      img.onerror = function (e) { try { URL.revokeObjectURL(url); } catch (e2) {} reject(e); };
+      img.src = url;
     });
+  }
+  function decodePhotoBlob(blob) {
+    return new Promise(function (resolve, reject) {
+      if (window.createImageBitmap) {
+        try {
+          createImageBitmap(blob).then(resolve, function () { decodePhotoImg(blob).then(resolve, reject); });
+          return;
+        } catch (e) {}
+      }
+      decodePhotoImg(blob).then(resolve, reject);
+    });
+  }
+  function snapPhotoFrameBlob() {
+    // returns Promise<{blob, path:'imagecapture'|'video', srcW, srcH, outW, outH, zoom, hwZoom}>
+    return new Promise(function (resolve) {
+      var settled = false;
+      function finish(res) { if (!settled) { settled = true; resolve(res); } }
+      function renderFrom(src, srcW, srcH, path) {
+        try {
+          var dz = photoDigitZoom();
+          var crop = computePhotoCrop(srcW, srcH, dz);
+          var out = photoOutputSize(crop.sw);
+          var cv = document.createElement('canvas');
+          cv.width = out.w; cv.height = out.h;
+          var c = cv.getContext('2d');
+          c.fillStyle = '#ffffff'; c.fillRect(0, 0, out.w, out.h);
+          c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'high';
+          c.drawImage(src, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, out.w, out.h);
+          cv.toBlob(function (b) {
+            if (!b) { finish(null); return; }
+            finish({ blob: b, path: path, srcW: srcW, srcH: srcH, outW: out.w, outH: out.h, zoom: dz,
+              hwZoom: photoZoomMode === 'hardware' ? photoZoom : null });
+          }, 'image/jpeg', 0.98);
+        } catch (e) { finish(null); }
+      }
+      function fallbackVideo() {
+        if (settled) return;
+        if (!photoFrameReady()) { finish(null); return; }
+        renderFrom(photoVideo, photoVideo.videoWidth, photoVideo.videoHeight, 'video');
+      }
+      var track = photoVideoTrack();
+      if (typeof window.ImageCapture === 'function' && track && track.readyState === 'live') {
+        var icDone = false;
+        var icTimer = setTimeout(function () {
+          if (!icDone) { icDone = true; fallbackVideo(); }
+        }, 5000);
+        var p;
+        try { p = new window.ImageCapture(track).takePhoto(); } catch (e) { p = Promise.reject(e); }
+        Promise.resolve(p).then(function (blob) {
+          if (icDone) return;
+          if (!blob || !blob.size) throw new Error('empty takePhoto blob');
+          return decodePhotoBlob(blob).then(function (bmp) {
+            if (icDone) return;
+            var w = bmp.width || bmp.naturalWidth || 0, h = bmp.height || bmp.naturalHeight || 0;
+            if (!w || !h) throw new Error('bad decoded image');
+            icDone = true; clearTimeout(icTimer);
+            renderFrom(bmp, w, h, 'imagecapture');
+            if (bmp.close) { try { setTimeout(function () { try { bmp.close(); } catch (e) {} }, 0); } catch (e) {} }
+          });
+        }).catch(function (err) {
+          if (icDone) return;
+          icDone = true; clearTimeout(icTimer);
+          console.warn('ImageCapture.takePhoto 실패 — video 프레임으로 대체', err);
+          fallbackVideo();
+        });
+      } else {
+        fallbackVideo();
+      }
+      setTimeout(function () { finish(null); }, 8000);
+    });
+  }
+  function fmtPhotoSize(bytes) {
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + 'MB';
+    return Math.max(1, Math.round(bytes / 1024)) + 'KB';
   }
   function snapPhoto(kind) {
     if (photoShotBusy) return;
@@ -2056,8 +2307,9 @@
       return;
     }
     photoShotBusy = true;
-    snapPhotoFrameBlob().then(function (blob) {
-      if (!blob) { toast('촬영에 실패했어요'); return; }
+    snapPhotoFrameBlob().then(function (res) {
+      if (!res || !res.blob) { toast('촬영에 실패했어요'); return; }
+      if (photoModal.hidden) return;
       var house = photoCurHouse() || '미지정';
       if (!photoCounts[house] || typeof photoCounts[house] !== 'object') photoCounts[house] = { A: 0, B: 0 };
       var n = photoCounts[house][kind] || 0;
@@ -2065,8 +2317,12 @@
       photoCounts[house][kind] = n + 1;
       savePhotoCounts();
       updatePhotoModal();
+      photoLastCapture = {
+        name: fname, w: res.outW, h: res.outH, bytes: res.blob.size, path: res.path,
+        zoom: res.zoom, hwZoom: res.hwZoom, srcW: res.srcW, srcH: res.srcH
+      };
       // 촬영 즉시 다운로드 — 확인창 없음, 크롬을 떠나지 않음
-      var url = URL.createObjectURL(blob);
+      var url = URL.createObjectURL(res.blob);
       var a = document.createElement('a');
       a.href = url; a.download = fname;
       document.body.appendChild(a);
@@ -2075,17 +2331,68 @@
         try { document.body.removeChild(a); } catch (e) {}
         URL.revokeObjectURL(url);
       }, 4000);
-      toast(fname + ' 저장했어요 (다운로드 폴더)');
+      toast(fname + ' 저장 (' + res.outW + '×' + res.outH + ' · ' + fmtPhotoSize(res.blob.size) + ')');
       vibrate(10);
     }).catch(function (err) {
       console.warn('사진 촬영 실패', err);
       toast('촬영에 실패했어요');
     }).then(function () { photoShotBusy = false; });
   }
+  // ── v11: 두 손가락 핀치 줌 (하드웨어 zoom 있으면 applyConstraints, 없으면 CSS scale + 크롭) ──
+  function photoPointerList() {
+    var arr = [];
+    for (var id in photoPointers) {
+      if (Object.prototype.hasOwnProperty.call(photoPointers, id)) arr.push({ id: id, x: photoPointers[id].x, y: photoPointers[id].y });
+    }
+    return arr;
+  }
+  function photoPtrDist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function beginPhotoPinch() {
+    var p = photoPointerList();
+    if (p.length < 2) { photoPinch = null; return; }
+    photoPinch = { id1: p[0].id, id2: p[1].id, dist: Math.max(1, photoPtrDist(p[0], p[1])), zoom: photoZoom };
+  }
+  function onPhotoPointerDown(e) {
+    if (!photoCam || photoModal.hidden) return;
+    photoPointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (Object.keys(photoPointers).length >= 2) beginPhotoPinch();
+  }
+  function onPhotoPointerMove(e) {
+    if (!photoPointers[e.pointerId]) return;
+    photoPointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    if (!photoPinch) return;
+    var a = photoPointers[photoPinch.id1], b = photoPointers[photoPinch.id2];
+    if (!a || !b) return;
+    var d = photoPtrDist(a, b);
+    if (d < 1) return;
+    setPhotoZoom(photoPinch.zoom * (d / photoPinch.dist));
+  }
+  function onPhotoPointerUp(e) {
+    if (!photoPointers[e.pointerId]) return;
+    delete photoPointers[e.pointerId];
+    if (Object.keys(photoPointers).length < 2) photoPinch = null;
+    else beginPhotoPinch();
+  }
+  if (photoCam) {
+    photoCam.addEventListener('pointerdown', onPhotoPointerDown);
+    // 페이지 확대/스크롤로 새지 않게 두 손가락 터치 기본동작 차단
+    photoCam.addEventListener('touchstart', function (e) {
+      if (e.touches && e.touches.length >= 2) { try { e.preventDefault(); } catch (err) {} }
+    }, { passive: false });
+    photoCam.addEventListener('touchmove', function (e) {
+      if (e.touches && e.touches.length >= 2) { try { e.preventDefault(); } catch (err) {} }
+    }, { passive: false });
+  }
+  window.addEventListener('pointermove', onPhotoPointerMove, { passive: true });
+  window.addEventListener('pointerup', onPhotoPointerUp);
+  window.addEventListener('pointercancel', onPhotoPointerUp);
   function openPhotoModal() {
     loadPhotoCounts();
     photoHouseInput.value = (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
+    photoLensRequest = null;
+    photoLensList = []; photoLensWide = null; photoLensMain = null; photoLensActive = '1';
     updatePhotoModal();
+    updatePhotoZoomUI();
     clearPointers();
     markModalOpen(photoModal);
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
@@ -2101,6 +2408,8 @@
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
   if (photoABtn) photoABtn.addEventListener('click', function () { snapPhoto('A'); });
   if (photoBBtn) photoBBtn.addEventListener('click', function () { snapPhoto('B'); });
+  if (photoLens05) photoLens05.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); switchPhotoLens('0.5'); });
+  if (photoLens1) photoLens1.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); switchPhotoLens('1'); });
 
   // ── 히트 테스트 / 주석 조작 ────────────────────────────────────────────
   function distToSeg(px, py, ax, ay, bx, by) {
@@ -3246,6 +3555,19 @@
   var WL_ROW_MAP = {};
   WL_ROWS.forEach(function (r) { WL_ROW_MAP[r.key] = r; });
   var WL_NOTE_OPTS = (WL_ROW_MAP.notes ? WL_ROW_MAP.notes.options : []).map(function (o) { return String(o).replace(/^\d+\.\s*/, ''); });
+  // v11: 글자 → 작업일보 자동 입력 제외 목록
+  //  · '부속'이 들어간 글자(HT-002부속, 부속)는 13.비고·14.특이사항 어디에도 넣지 않는다.
+  //  · 정확히 일치하는 아래 7개 글자도 제외한다(창고·VH·컨테이너·추정관로·자연방류·자연배수·자연수로).
+  var WL_TEXT_EXCLUDE_EXACT = ['창고', 'VH', '컨테이너', '추정관로', '자연방류', '자연배수', '자연수로'];
+  function wlIsExcludedText(t) {
+    var s = String(t == null ? '' : t).trim();
+    if (!s) return true;
+    if (s.indexOf('부속') >= 0) return true;
+    if (WL_TEXT_EXCLUDE_EXACT.indexOf(s) >= 0) return true;
+    var ns = wlStripNum(s).trim();
+    if (WL_TEXT_EXCLUDE_EXACT.indexOf(ns) >= 0) return true;
+    return false;
+  }
   var wl = null;
   var wlLastSurveyDate = '';
   var wlModalState = null;
@@ -4252,6 +4574,7 @@
       } else if (an.type === 'text') {
         var t = String(an.text == null ? '' : an.text).trim();
         if (!t || t === S) continue;
+        if (wlIsExcludedText(t)) continue;   // v11: 부속·창고·VH·컨테이너·추정관로·자연방류·자연배수·자연수로 제외
         if (texts.indexOf(t) < 0) texts.push(t);
       }
     }
@@ -4659,13 +4982,29 @@
     getPhotoState: function () {
       var tracks = [];
       try { if (photoStream && photoStream.getTracks) tracks = photoStream.getTracks().map(function (t) { return { kind: t.kind, readyState: t.readyState }; }); } catch (e) {}
+      var lim = photoZoomLimits();
       return {
         active: !!photoStream, tracks: tracks,
         videoW: photoVideo ? photoVideo.videoWidth : 0, videoH: photoVideo ? photoVideo.videoHeight : 0,
         readyState: photoVideo ? photoVideo.readyState : 0, paused: photoVideo ? photoVideo.paused : true,
         hasSrc: !!(photoVideo && photoVideo.srcObject),
-        msg: photoCamMsg ? photoCamMsg.textContent : '', msgHidden: photoCamMsg ? photoCamMsg.hidden : true
+        msg: photoCamMsg ? photoCamMsg.textContent : '', msgHidden: photoCamMsg ? photoCamMsg.hidden : true,
+        zoom: photoZoom, zoomText: photoZoomBadge ? photoZoomBadge.textContent : '',
+        zoomMode: photoZoomMode, zoomMin: lim.min, zoomMax: lim.max,
+        videoTransform: photoVideo ? (photoVideo.style.transform || '') : '',
+        lensCount: photoLensList.length,
+        lensVisible: photoLensToggle ? !photoLensToggle.hidden : false,
+        lensActive: photoLensActive,
+        lensWide: photoLensWide ? { deviceId: photoLensWide.deviceId, label: photoLensWide.label } : null,
+        lensMain: photoLensMain ? { deviceId: photoLensMain.deviceId, label: photoLensMain.label } : null,
+        hwZoom: photoZoomHw ? { min: photoZoomHw.min, max: photoZoomHw.max, step: photoZoomHw.step } : null
       };
+    },
+    getLastPhoto: function () { return photoLastCapture ? JSON.parse(JSON.stringify(photoLastCapture)) : null; },
+    photoCropBox: function (srcW, srcH, zoom) {
+      var c = computePhotoCrop(srcW, srcH, zoom);
+      var o = photoOutputSize(c.sw);
+      return { sx: c.sx, sy: c.sy, sw: c.sw, sh: c.sh, outW: o.w, outH: o.h, ratio: o.w / o.h };
     },
     getSheetBoxes: function () { return JSON.parse(JSON.stringify(sheetBoxes)); },
     getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key, val: wlCopy.val } : null; },

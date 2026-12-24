@@ -210,7 +210,7 @@
     </div>
   </div>
 
-  <!-- ■ 사진 촬영 모달 (v10: 앱 자체 카메라 미리보기 + 전경 -A / 그외 -B 한 번에 촬영·즉시 저장) -->
+  <!-- ■ 사진 촬영 모달 (v11: 4:3 가로 고정 뷰파인더 · 핀치줌 · 0.5x/1x 렌즈 · 미리보기=저장 1:1 크롭 · ImageCapture 고화질) -->
   <div id="photoModal" class="modal" hidden>
     <div class="modal-card photo-card">
       <div class="photo-head">
@@ -218,15 +218,20 @@
         <span class="photo-house-label">세대 번호</span>
       </div>
       <input id="photoHouseInput" class="wl-other-input photo-house-input" type="text" placeholder="미지정" autocomplete="off" spellcheck="false" inputmode="text">
-      <div class="photo-cam">
+      <div id="photoCam" class="photo-cam">
         <video id="photoVideo" playsinline autoplay muted></video>
+        <div id="photoZoomBadge" class="photo-zoom-badge">1.0x</div>
+        <div id="photoLensToggle" class="photo-lens-toggle" hidden>
+          <button type="button" id="photoLens05" class="photo-lens-btn" data-lens="0.5">0.5x</button>
+          <button type="button" id="photoLens1" class="photo-lens-btn on" data-lens="1">1x</button>
+        </div>
         <div id="photoCamMsg" class="photo-cam-msg" hidden></div>
       </div>
       <div class="photo-btns">
         <button type="button" id="photoABtn" class="photo-btn"><strong>전경 -A</strong><span id="photoACount" class="photo-cnt"></span></button>
         <button type="button" id="photoBBtn" class="photo-btn"><strong>그외 -B</strong><span id="photoBCount" class="photo-cnt"></span></button>
       </div>
-      <p class="modal-help">버튼을 누르면 지금 화면을 촬영해 바로 저장합니다</p>
+      <p class="modal-help">두 손가락으로 확대·축소 · 버튼을 누르면 지금 화면 그대로 4:3 촬영해 바로 저장합니다</p>
       <div class="modal-actions">
         <button type="button" id="photoClose" class="tbtn">닫기</button>
       </div>
