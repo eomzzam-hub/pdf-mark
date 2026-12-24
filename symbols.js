@@ -1,4 +1,4 @@
-/* symbols.js — v6.4: 8 vector symbols, geometry 1:1 with the original CAD blocks
+/* symbols.js — v9: 9 vector symbols (집수받이 추가), geometry 1:1 with the original CAD blocks
  *
  * Source of truth: scratch/huyeongri/후영리.dxf blocks `_BS_주방 · _BS_수세식 · _BS_정화조 ·
  * _BS_오수받이 · _BS_우수받이 · _BS_마당수도 · _BS_수거식` (still rendered into the user's
@@ -106,6 +106,27 @@
     return ops;
   }
 
+  // ---- 4b. 집수받이 (v9: 오수받이 원 + X 그대로, 아래 사분면만 검정 채움) ------
+  // 오수받이 X선의 아래쪽 두 광선 끝(원 위의 점, r=0.6)과 아래 원호로 둘러싸인 부채꼴.
+  // 사용자 참고 이미지(집수받이.jpg)대로 그림자 초승달 없이 원 테두리 + X + 아래 채움만.
+  var JIPSU_A0 = Math.atan2(-0.417562362, -0.430861549);   // 왼쪽 아래 광선 끝 각도 (≈ -135.9°)
+  var JIPSU_A1 = Math.atan2(-0.430861549, 0.417562362);    // 오른쪽 아래 광선 끝 각도 (≈ -45.9°)
+  var JIPSU_FILL = (function () {
+    var pts = [[0, 0]];
+    var N = 48;
+    for (var i = 0; i <= N; i++) {
+      var a = JIPSU_A0 + (JIPSU_A1 - JIPSU_A0) * i / N;
+      pts.push([Math.cos(a) * 0.6, Math.sin(a) * 0.6]);
+    }
+    return pts;
+  })();
+  function buildJipsu(ink) {
+    var ops = [mainCircle(SMALL, ink)];
+    ops.push({ op: 'path', close: true, fill: SHADOW, pts: PS(SMALL, JIPSU_FILL) });
+    for (var i = 0; i < CX_LINES.length; i++) ops.push(seg(SMALL, CX_LINES[i][0], CX_LINES[i][1], TW, ink));
+    return ops;
+  }
+
   // ---- 5. 우수받이 (_BS_우수받이: small circle + single diagonal) -----------
   function buildSlash(ink) {
     var ops = [shadowCircle(SMALL), mainCircle(SMALL, ink)];
@@ -136,7 +157,9 @@
     ops.push({ op: 'path', close: true, fill: WHITE, pts: PS(VALVE, VALVE_TRI_R) });
     ops.push({ op: 'path', close: true, fill: SHADOW, join: 'miter', pts: PS(VALVE, VALVE_FILL) });
     for (var i = 0; i < VALVE_LINES.length; i++) ops.push(seg(VALVE, VALVE_LINES[i][0], VALVE_LINES[i][1], VALVE_LINES[i][2] ? SQW : TW, ink));
-    ops.push(seg(VALVE, VALVE_STEM[0], VALVE_STEM[1], STEM, ink));
+    var stemOp = seg(VALVE, VALVE_STEM[0], VALVE_STEM[1], STEM, ink);
+    stemOp.trayWhite = true;   // v9: 트레이 아이콘에서만 세로선 흰색 (대문 가로 연결선과 동일). 도면·PDF·DXF 는 검정.
+    ops.push(stemOp);
     return ops;
   }
 
@@ -221,16 +244,17 @@
   var VALVE_BOUND = { type: 'rect', cx: (VALVE_BOX_TL[0] + VALVE_BOX_BR[0]) / 2, cy: (VALVE_BOX_TL[1] + VALVE_BOX_BR[1]) / 2, x0: VALVE_BOX_TL[0], y0: VALVE_BOX_TL[1], x1: VALVE_BOX_BR[0], y1: VALVE_BOX_BR[1] };
   var GATE_BOUND = { type: 'rect', cx: 50, cy: 50, x0: -34.044, y0: 30.682, x1: 134.044, y1: 69.318 };
 
-  // Tray order (left → right), Korean names, DXF layers and ACI colors — EXACT v5 order.
+  // Tray order (left → right), Korean names, DXF layers and ACI colors — v9: 9종 (집수받이 추가).
   var SYMBOLS = [
     { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     aci: 7, build: buildK,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
     { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   aci: 7, build: buildW,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
     { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   aci: 7, build: buildSqX,   bound: SQX_BOUND,   org: [SQX.ox, SQX.oy] },
     { id: 'cx',    num: 4, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'slash', num: 5, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'valve', num: 6, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
-    { id: 'gate',  num: 7, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
-    { id: 'hatch', num: 8, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
+    { id: 'jipsu', num: 5, name: '집수받이', layer: '_HT_집수받이', block: '_BS_집수받이', aci: 7, build: buildJipsu, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'slash', num: 6, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'valve', num: 7, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
+    { id: 'gate',  num: 8, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
+    { id: 'hatch', num: 9, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
   ];
 
   var MIN_PDF_STROKE = 0.025;
@@ -478,6 +502,17 @@
       { t: 'hatch', paths: [CRESCENT_SMALL], seed: [0.2489479, -0.6425246], pxsize: 0.00287234 },
       { t: 'circle', cx: 0, cy: 0, r: 0.6 },
       { t: 'arc', cx: 0.05174749, cy: -0.120637929, r: 0.6, a0: 196.9367, a1: 29.49701 },
+      { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
+      { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
+    ] },
+    // v9 집수받이: 오수받이 원 + X 두 선 + 아래 사분면 SOLID HATCH (중심 → 왼아래 끝 → 원호 → 오른아래 끝)
+    jipsu: { org: SMALL, prims: [
+      { t: 'hatch', paths: [[
+        [0, 0, 0],
+        [-0.430861549, -0.417562362, 0.414213562],
+        [0.417562362, -0.430861549, 0]
+      ]], seed: [0.0, -0.25], pxsize: 0.00287234 },
+      { t: 'circle', cx: 0, cy: 0, r: 0.6 },
       { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
       { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
     ] },

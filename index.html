@@ -42,6 +42,7 @@
     </div>
     <div class="tb-center">
       <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
+      <button id="photoBtn" class="tbtn" type="button" title="사진" aria-label="사진"><span>사진</span></button>
     </div>
     <div class="tb-group tb-right">
       <button id="undoBtn" class="tbtn icon-only" type="button" title="되돌리기" aria-label="되돌리기" disabled>
@@ -168,6 +169,18 @@
     </div>
   </div>
 
+  <!-- ■ 작업일보 추가 행 삭제 확인 모달 (v9: 1초 꾹) -->
+  <div id="wlDelRowModal" class="modal" hidden>
+    <div class="modal-card wl-row-modal-card wl-del-row-card">
+      <h3>삭제할까요?</h3>
+      <p class="modal-help" id="wlDelRowName"></p>
+      <div class="modal-actions">
+        <button type="button" id="wlDelRowCancel" class="tbtn">취소</button>
+        <button type="button" id="wlDelRowOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ■ 작업일보 선택/입력 모달 -->
   <div id="wlModal" class="modal" hidden>
     <div class="modal-card wl-modal-card">
@@ -197,6 +210,27 @@
         <button type="button" id="wlSetCancel" class="tbtn">취소</button>
         <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ■ 사진 촬영 모달 (v9: 전경 -A / 그외 -B, 원본 고화질 그대로 저장) -->
+  <div id="photoModal" class="modal" hidden>
+    <div class="modal-card photo-card">
+      <div class="photo-head">
+        <h3>사진 촬영</h3>
+        <span class="photo-house-label">세대 번호</span>
+      </div>
+      <input id="photoHouseInput" class="wl-other-input photo-house-input" type="text" placeholder="미지정" autocomplete="off" spellcheck="false" inputmode="text">
+      <div class="photo-btns">
+        <button type="button" id="photoABtn" class="photo-btn"><strong>전경 -A</strong><span id="photoACount" class="photo-cnt"></span></button>
+        <button type="button" id="photoBBtn" class="photo-btn"><strong>그외 -B</strong><span id="photoBCount" class="photo-cnt"></span></button>
+      </div>
+      <p class="modal-help">촬영한 원본 화질 그대로 저장됩니다</p>
+      <div class="modal-actions">
+        <button type="button" id="photoClose" class="tbtn">닫기</button>
+      </div>
+      <input type="file" id="photoInputA" accept="image/*" capture="environment" hidden>
+      <input type="file" id="photoInputB" accept="image/*" capture="environment" hidden>
     </div>
   </div>
 

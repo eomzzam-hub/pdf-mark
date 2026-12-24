@@ -110,15 +110,15 @@ button, select, textarea, input { font-family: inherit; }
   user-select: none; -webkit-user-select: none;
 }
 
-/* ───────── 상단 바 (v8: 3열 그리드 — 가운데 수학적 중앙) ───────── */
+/* ───────── 상단 바 (v9: [열기][다크] | [작업일보][사진] | [↩][↪][저장]) ───────── */
 #topbar {
   flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 4px;
+  column-gap: 3px;
   height: calc(50px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 7px 0;
+  padding: env(safe-area-inset-top) 5px 0;
   background: var(--surface);
   color: var(--text);
   border-bottom: 1px solid var(--border);
@@ -126,18 +126,19 @@ button, select, textarea, input { font-family: inherit; }
   box-sizing: border-box;
   min-width: 0;
 }
-.tb-group { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.tb-group { display: flex; align-items: center; gap: 3px; min-width: 0; }
 .tb-left { justify-self: start; }
-.tb-center { justify-self: center; }
+.tb-center { justify-self: stretch; display: flex; align-items: center; gap: 3px; min-width: 0; }
+.tb-center .tbtn { flex: 1 1 0; min-width: 0; padding: 0 3px; }
 .tb-right { justify-self: end; }
 .spacer { flex: 1; }
 .tbtn {
-  height: 34px; padding: 0 8px;
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 34px; padding: 0 6px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--btn-bg); color: var(--btn-ink);
-  font-size: 12.5px; font-weight: 800; letter-spacing: -0.2px;
+  font-size: 12px; font-weight: 800; letter-spacing: -0.3px;
   cursor: pointer; white-space: nowrap; flex: 0 0 auto;
 }
 .tbtn:active { filter: brightness(.95); }
@@ -257,28 +258,29 @@ button, select, textarea, input { font-family: inherit; }
   box-shadow: 0 6px 16px var(--shadow);
 }
 
-/* ───────── 심볼 트레이 (8종) ───────── */
+/* ───────── 심볼 트레이 (v9: 9종) ───────── */
 #symbolTray {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 16;
   background: var(--tree-bg);
   border-top: 1px solid var(--border);
   border-radius: 14px 14px 0 0;
-  padding: 7px 4px 7px;
+  padding: 6px 4px 6px;
   box-shadow: 0 -6px 20px var(--shadow);
   backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
 }
 #trayItems {
-  display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px;
+  display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 2px;
 }
 .tray-item {
   position: relative;
   display: flex; align-items: center; justify-content: center;
-  padding: 5px 2px;
+  padding: 4px 1px;
+  min-width: 0; overflow: hidden;
   background: var(--surface-2); color: var(--text);
-  border: 1.5px solid var(--border); border-radius: 10px;
+  border: 1.5px solid var(--border); border-radius: 9px;
   cursor: pointer;
 }
-.tray-item svg { width: 100%; height: 42px; display: block; }
+.tray-item svg { width: 100%; height: 38px; display: block; }
 .tray-item .tnum {
   position: absolute; top: 3px; left: 4px;
   font-size: 8px; font-weight: 800; color: var(--text-mute); line-height: 1; opacity: .9;
@@ -528,6 +530,16 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
 .wl-td:active { background: var(--surface-2); }
 .wl-td.wl-done { background: var(--done-bg); }
 .wl-td.wl-current { box-shadow: inset 2px 0 0 var(--current-ring), inset -2px 0 0 var(--current-ring); z-index: 1; }
+/* v9: 일련번호 행 상단 고정 — 횡스크롤해도 맨 위에 붙어 있고 모범 셀은 좌상단에 겹쳐 있다 */
+.wl-table tr[data-key="serial"] td.wl-td {
+  position: sticky; top: 0; z-index: 6;
+}
+.wl-table tr[data-key="serial"] th.wl-rowlabel {
+  position: sticky; top: 0; left: 0; z-index: 9;
+}
+.wl-table tr[data-key="serial"] td.wl-td.wl-current {
+  box-shadow: inset 2px 0 0 var(--current-ring), inset -2px 0 0 var(--current-ring), inset 0 2px 0 var(--current-ring);
+}
 #wlTable tr:first-child .wl-td.wl-current { box-shadow: inset 2px 0 0 var(--current-ring), inset -2px 0 0 var(--current-ring), inset 0 2px 0 var(--current-ring); }
 #wlTable tr:last-child .wl-td.wl-current { box-shadow: inset 2px 0 0 var(--current-ring), inset -2px 0 0 var(--current-ring), inset 0 -2px 0 var(--current-ring); }
 .wl-td.wl-copy-src { outline: 2px dashed var(--accent); outline-offset: -2px; }
@@ -625,7 +637,25 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
 }
 
 .wl-row-modal-card { max-width: 342px; }
+.wl-del-row-card h3 { color: var(--text); }
+
+/* ───────── v9: 사진 촬영 모달 ───────── */
+.photo-card { max-width: 340px; gap: 10px; }
+.photo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.photo-house-label { font-size: 11px; font-weight: 800; color: var(--text-mute); }
+.photo-house-input { font-size: 17px; font-weight: 800; letter-spacing: 0.3px; }
+.photo-btns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.photo-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 0; min-height: 78px; padding: 12px 4px;
+  border-radius: 13px; border: 1.5px solid var(--accent-border);
+  background: var(--accent-soft); color: var(--accent-text); cursor: pointer;
+}
+.photo-btn strong { font-size: 16px; font-weight: 800; letter-spacing: -0.3px; white-space: nowrap; }
+.photo-btn:active { filter: brightness(.95); }
+.photo-cnt { min-height: 13px; font-size: 11px; font-weight: 700; color: var(--accent-text); }
+.photo-card .modal-actions { justify-content: center; }
 
 @media (max-height: 620px) {
-  .tray-item svg { height: 34px; }
+  .tray-item svg { height: 32px; }
 }
