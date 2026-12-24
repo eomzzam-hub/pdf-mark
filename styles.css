@@ -1,8 +1,8 @@
-/* 현장용 PDF 마킹 PWA — mobile-first styles (v8: 라이트 기본 + 다크 테마) */
+/* 현장용 PDF 마킹 PWA — mobile-first styles (v10: 라이트 전용 고대비) */
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
-/* ───────── 테마 변수 (기본 = 밝은 라이트, 고대비 야외용) ───────── */
-:root, html[data-theme="light"] {
+/* ───────── 테마 변수 (v10: 밝은 라이트 하나만 — 다크 테마 삭제) ───────── */
+:root {
   --bg: #FFFFFF;
   --text: #111827;
   --text-dim: #374151;
@@ -48,52 +48,6 @@
   --step-1: #F8FAFC;
   --step-2: #EFF3F8;
 }
-html[data-theme="dark"] {
-  --bg: #121821;
-  --text: #E9EEF7;
-  --text-dim: #C9D5E6;
-  --text-mute: #8EA2BC;
-  --border: #2A3648;
-  --border-soft: #222C3B;
-  --border-strong: #3A4A63;
-  --surface: #1B222D;
-  --surface-2: #1D2634;
-  --surface-3: #232D3B;
-  --accent: #2F74FF;
-  --accent-ink: #FFFFFF;
-  --accent-soft: #1C3E7C;
-  --accent-text: #8FB4FF;
-  --accent-border: #4D8DFF;
-  --stage-bg: #3D434C;
-  --btn-bg: #2B3442;
-  --btn-ink: #E8EDF5;
-  --input-bg: #0F141B;
-  --input-border: #344052;
-  --input-ph: #7F93AD;
-  --overlay: rgba(7, 10, 15, .62);
-  --glass-bg: rgba(19, 25, 34, .97);
-  --glass-border: rgba(255, 255, 255, .10);
-  --toast-bg: rgba(13, 17, 24, .94);
-  --toast-ink: #FFFFFF;
-  --done-bg: #143326;
-  --current-ring: #4D8DFF;
-  --danger-bg: #4A2730;
-  --danger-ink: #FFD7DC;
-  --warn-bg: #3A2E12;
-  --warn-ink: #FFD98A;
-  --shadow: rgba(0, 0, 0, .45);
-  --pin-bg: radial-gradient(ellipse at 50% 35%, #16233A 0%, #0B1220 68%, #070C14 100%);
-  --rowlabel-bg: #1A2330;
-  --tree-bg: rgba(19, 25, 34, .97);
-  --dot-ring: rgba(255, 255, 255, .5);
-  --chip-bg: #1D2634;
-  --chip-border: #2F3D50;
-  --badge-bg: #4F1B87;
-  --badge-ink: #FFFFFF;
-  --empty-strip: #7F93AD;
-  --step-1: #141C27;
-  --step-2: #121A24;
-}
 
 html, body {
   margin: 0; padding: 0; height: 100%; overflow: hidden;
@@ -110,7 +64,7 @@ button, select, textarea, input { font-family: inherit; }
   user-select: none; -webkit-user-select: none;
 }
 
-/* ───────── 상단 바 (v9: [열기][다크] | [작업일보][사진] | [↩][↪][저장]) ───────── */
+/* ───────── 상단 바 (v10: [열기] | [작업일보][사진] | [↩][↪][저장]) ───────── */
 #topbar {
   flex: 0 0 auto;
   display: grid;
@@ -375,7 +329,6 @@ button, select, textarea, input { font-family: inherit; }
 }
 .preset-chip:active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .preset-chip.special { border-color: #8B5CF6; background: #F3E8FF; color: #5B21B6; }
-html[data-theme="dark"] .preset-chip.special { border-color: #6B4EA8; background: #2C2350; color: #E9EEF7; }
 .modal-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .check-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-dim); font-weight: 600; }
 .check-label input { width: 17px; height: 17px; accent-color: var(--accent); }
@@ -424,7 +377,6 @@ html[data-theme="dark"] .preset-chip.special { border-color: #6B4EA8; background
 .pin-input:focus { border-color: var(--accent-border); }
 .pin-input::placeholder { color: var(--input-ph); letter-spacing: 8px; text-indent: 8px; }
 .pin-error { min-height: 18px; font-size: 12.5px; font-weight: 700; color: #DC2626; }
-html[data-theme="dark"] .pin-error { color: #FF7B86; }
 .pin-ok { height: 46px; font-size: 16px; font-weight: 800; border-radius: 12px; }
 @keyframes pinShake {
   0%, 100% { transform: translateX(0); }
@@ -504,14 +456,6 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
   letter-spacing: -0.3px; white-space: nowrap; cursor: pointer;
 }
 .wl-hbtn:active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.wl-chips { display: flex; gap: 4px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 1px; }
-.wl-chip {
-  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 7px; border-radius: 8px; border: 1px solid var(--chip-border); background: var(--chip-bg);
-  color: var(--text-dim); font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer;
-}
-.wl-chip b { color: var(--accent-text); font-weight: 800; }
-.wl-chip span { color: var(--text); max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
 .wl-scroll {
   flex: 1 1 auto; min-height: 0; overflow: auto;
   -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; background: var(--bg);
@@ -561,6 +505,11 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
 }
 .wl-val.empty { color: var(--empty-strip); font-weight: 600; font-size: 12px; }
 .wl-val.empty::before { content: '+'; }
+/* v10: 받이 3종(오수·집수·우수) — 자간 축소 + 한 줄 고정 (~30px) */
+.wl-td-recv .wl-val {
+  white-space: nowrap; letter-spacing: -0.5px; overflow: hidden; text-overflow: ellipsis;
+  word-break: normal; overflow-wrap: normal; padding-left: 3px; padding-right: 3px;
+}
 .wl-modal-card { max-width: 356px; max-height: 86vh; overflow-y: auto; }
 .wl-modal-body { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .wl-opt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
@@ -639,8 +588,8 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
 .wl-row-modal-card { max-width: 342px; }
 .wl-del-row-card h3 { color: var(--text); }
 
-/* ───────── v9: 사진 촬영 모달 ───────── */
-.photo-card { max-width: 340px; gap: 10px; }
+/* ───────── v10: 사진 촬영 모달 (앱 자체 카메라) ───────── */
+.photo-card { max-width: 340px; gap: 9px; max-height: calc(100dvh - 28px); overflow-y: auto; }
 .photo-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
 .photo-house-label { font-size: 11px; font-weight: 800; color: var(--text-mute); }
 .photo-house-input { font-size: 17px; font-weight: 800; letter-spacing: 0.3px; }
@@ -655,6 +604,16 @@ html[data-theme="dark"] .pin-error { color: #FF7B86; }
 .photo-btn:active { filter: brightness(.95); }
 .photo-cnt { min-height: 13px; font-size: 11px; font-weight: 700; color: var(--accent-text); }
 .photo-card .modal-actions { justify-content: center; }
+.photo-cam {
+  position: relative; width: 100%; aspect-ratio: 4 / 3; max-height: 250px;
+  background: #0F172A; border-radius: 12px; overflow: hidden; border: 1px solid var(--border);
+}
+.photo-cam video { width: 100%; height: 100%; object-fit: cover; display: block; background: #0F172A; }
+.photo-cam-msg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  padding: 14px; text-align: center; background: #0F172A; color: #F8FAFC;
+  font-size: 12.5px; font-weight: 700; line-height: 1.45;
+}
 
 @media (max-height: 620px) {
   .tray-item svg { height: 32px; }

@@ -79,7 +79,7 @@
   var FRAME_ACCEPT_MARGIN = 0;            // 선명 프레임이 뷰포트를 100% 덮으면 다시 안 그린다
   var LONG_PRESS_MS = 650;                // 정점 편집 진입 꾹 누르기 (ms) — 반응 좋게 650ms
   var LONG_PRESS_MOVE_TOL = 20;           // 꾹 누르는 동안 허용하는 손가락 흔들림 (CSS px)
-  var DRAG_HOLD_MS = 300;                 // v9: 심볼·글자·넘버링 이동 꾹 누르기 (ms) — 그 전엔 드래그가 화면 팬
+  var DRAG_HOLD_MS = 200;                 // v10: 심볼·글자·넘버링 이동 꾹 누르기 0.2초 (ms) — 그 전엔 드래그가 화면 팬
   var DRAG_HOLD_TOL = 10;                 // v9: 꾹 누르기 전 허용하는 손가락 흔들림 (CSS px)
   var ROW_DELETE_HOLD_MS = 1000;          // v9: 사용자 추가 행 삭제 꾹 누르기 (ms)
   try {
@@ -95,8 +95,6 @@
   var pageSelect = $('#pageSelect');
   var undoBtn = $('#undoBtn');
   var redoBtn = $('#redoBtn');
-  var themeBtn = $('#themeBtn');
-  var themeBtnLabel = $('#themeBtnLabel');
   var saveBtn = $('#saveBtn');
   var emptyState = $('#emptyState');
   var symbolTray = $('#symbolTray');
@@ -151,8 +149,8 @@
   var photoACount = $('#photoACount');
   var photoBCount = $('#photoBCount');
   var photoClose = $('#photoClose');
-  var photoInputA = $('#photoInputA');
-  var photoInputB = $('#photoInputB');
+  var photoVideo = $('#photoVideo');
+  var photoCamMsg = $('#photoCamMsg');
   var numPrefixEnabled = $('#numPrefixEnabled');
   var numPrefixInput = $('#numPrefixInput');
   var numUnitHundred = $('#numUnitHundred');
@@ -165,7 +163,6 @@
   var worklogView = $('#worklogView');
   var wlScroll = $('#wlScroll');
   var wlTable = $('#wlTable');
-  var wlChips = $('#wlChips');
   var wlAddColBtn = $('#wlAddColBtn');
   var wlAddRowBtn = $('#wlAddRowBtn');
   var wlCsvBtn = $('#wlCsvBtn');
@@ -266,28 +263,8 @@
   var suppressSingle = false;
 
   // ── 유틸 ───────────────────────────────────────────────────────────────
-  // v8: 테마 (기본 = 라이트, localStorage pdfMarkupTheme_v1)
-  var THEME_KEY = 'pdfMarkupTheme_v1';
-  function currentTheme() { return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'; }
-  function applyTheme(theme, persist) {
-    theme = theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.dataset.theme = theme;
-    if (themeBtnLabel) themeBtnLabel.textContent = theme === 'dark' ? '라이트' : '다크';
-    var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', theme === 'dark' ? '#1b222c' : '#ffffff');
-    if (persist) { try { localStorage.setItem(THEME_KEY, theme); } catch (e) {} }
-    draw();
-  }
-  function initTheme() {
-    var saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
-    applyTheme(saved === 'dark' ? 'dark' : 'light', false);
-  }
-  themeBtn.addEventListener('click', function () {
-    applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
-    vibrate(8);
-  });
-
+  // v10: 다크 테마·토글 완전 삭제 — 항상 고대비 라이트 모드 하나만 사용한다.
+  // (예전 기기의 localStorage pdfMarkupTheme_v1 값은 읽지 않으므로 영향 없음)
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   function clonePts(pts) { return pts.map(function (p) { return [p[0], p[1]]; }); }
@@ -370,6 +347,50 @@
     view.scale = ns;
     clampView();
   }
+
+  // ── v10: 마지막 확대/이동 위치 자동 복원 (PDF name+size 기준, 250ms 디바운스) ──
+  var VIEW_KEY_PREFIX = 'pdfmark:view:v1|';
+  var viewSaveTimer = null;
+  var viewDirty = false;
+  function viewStoreKey() { return VIEW_KEY_PREFIX + pdfName + '|' + pdfSize; }
+  function writeViewState() {
+    if (!pdfName || !pageW || !pdfJsDoc) return;
+    try {
+      localStorage.setItem(viewStoreKey(), JSON.stringify({ v: 1, scale: view.scale, tx: view.tx, ty: view.ty, savedAt: Date.now() }));
+    } catch (e) {}
+  }
+  function saveViewSoon() {
+    if (!pdfName || !pageW || !pdfJsDoc) return;
+    viewDirty = true;
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = setTimeout(function () {
+      viewSaveTimer = null;
+      if (viewDirty) { writeViewState(); viewDirty = false; }
+    }, 250);
+  }
+  function flushViewSave() {
+    if (!viewDirty) return;
+    clearTimeout(viewSaveTimer);
+    viewSaveTimer = null;
+    writeViewState();
+    viewDirty = false;
+  }
+  function restoreViewState() {
+    if (!pdfName || !pageW) return false;
+    var saved = null;
+    try {
+      var raw = localStorage.getItem(viewStoreKey());
+      if (raw) saved = JSON.parse(raw);
+    } catch (e) { saved = null; }
+    if (!saved || !isFinite(saved.scale) || !isFinite(saved.tx) || !isFinite(saved.ty) || saved.scale <= 0) return false;
+    if (saved.scale < minScale() || saved.scale > maxScale()) return false;
+    view.scale = saved.scale; view.tx = saved.tx; view.ty = saved.ty;
+    fitted = true;
+    clampView();
+    viewDirty = false;
+    return true;
+  }
+  window.addEventListener('pagehide', flushViewSave);
 
   // ── 성능: 베이스 레이어(밉맵) + 한 장짜리 오버스캔 선명 프레임 ────────────
   // v6.1: 화면에는 항상 한 소스만 그린다.
@@ -692,6 +713,8 @@
     runSharpen();
   }
   function onViewChanged() {
+    // v10: 팬/줌이 바뀔 때마다 250ms 디바운스로 화면 위치 저장
+    saveViewSoon();
     // 벡터 렌더러가 준비됐으면 매 프레임 직접 그리므로 PDF.js 프레임 예약이 필요 없다.
     if (vectorReady()) {
       if (detailTask) cancelDetailRender();
@@ -858,7 +881,7 @@
     var ctx = ctx2d;
     lastDrawSource = 'none';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = currentTheme() === 'dark' ? '#3d434c' : '#e5e7eb';
+    ctx.fillStyle = '#e5e7eb';
     ctx.fillRect(0, 0, pw, ph);
 
     if (pageW > 0) {
@@ -1287,6 +1310,7 @@
       toolbar.classList.remove('disabled');
       return loadPage(1);
     }).then(function () {
+      restoreViewState();
       restoreAutosave();
       setBusy(false);
       draw();
@@ -1695,10 +1719,8 @@
     syncNumberModalUI();
     clearPointers();
     markModalOpen(numberModal);
-    // 머리말 입력칸은 절대 자동 포커스하지 않는다(키보드가 저절로 올라오지 않게) — 숫자칸만 기존처럼 포커스
-    setTimeout(function () {
-      try { numberInput.focus(); numberInput.select(); } catch (e) {}
-    }, 50);
+    // v10: 넘버링 창을 열 때는 어떤 입력칸에도 자동 포커스하지 않는다 — 모바일 키보드는 입력칸을 직접 탭했을 때만 올라온다.
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
   }
   function closeNumberModal() { markModalClosed(numberModal); numberResetMode = false; numberDraft = null; }
   numberCancel.addEventListener('click', function () { closeNumberModal(); });
@@ -1787,6 +1809,8 @@
     el.setAttribute('data-open', '1');
   }
   function markModalClosed(el) {
+    // v10: 사진 모달이 어떤 경로로든 숨겨지면 카메라 트랙을 즉시 전부 정지
+    if (el === photoModal) stopPhotoCamera();
     el.hidden = true;
     el.setAttribute('data-open', '0');
     el._openedAt = 0;
@@ -1920,9 +1944,12 @@
     exportDxf();
   });
 
-  // ── 사진 촬영 (v9: 전경 -A / 그외 -B, 원본 화질 그대로 바로 저장) ──────
+  // ── 사진 촬영 (v10: 앱 자체 카메라 — 탭 한 번으로 촬영·즉시 저장, 확인창 없음) ──
   var PHOTO_COUNTS_KEY = 'pdfmark:photoCounts:v1';
   var photoCounts = {};
+  var photoStream = null;
+  var photoStarting = false;
+  var photoShotBusy = false;
   function loadPhotoCounts() {
     try {
       var raw = localStorage.getItem(PHOTO_COUNTS_KEY);
@@ -1939,26 +1966,121 @@
   function photoSafeHouse(h) {
     return String(h || '').trim().replace(/[\\/:*?"<>|\s]+/g, '_') || '미지정';
   }
-  function photoExt(file) {
-    var name = (file && file.name) || '';
-    var m = name.match(/\.([A-Za-z0-9]+)$/);
-    var ext = m ? m[1].toLowerCase() : '';
-    if (!ext) {
-      var t = (file && file.type ? file.type : '').toLowerCase();
-      if (t.indexOf('png') >= 0) ext = 'png';
-      else if (t.indexOf('webp') >= 0) ext = 'webp';
-      else if (t.indexOf('gif') >= 0) ext = 'gif';
-      else ext = 'jpg';
-    }
-    if (ext === 'jpeg') ext = 'jpg';
-    return '.' + ext;
-  }
   function updatePhotoModal() {
     if (!photoHouseInput) return;
     var h = photoCurHouse() || '미지정';
     var c = photoCounts[h] || { A: 0, B: 0 };
     photoACount.textContent = c.A > 0 ? (' (' + c.A + '장)') : '';
     photoBCount.textContent = c.B > 0 ? (' (' + c.B + '장)') : '';
+  }
+  function setPhotoCamMsg(msg) {
+    if (!photoCamMsg) return;
+    if (msg) { photoCamMsg.textContent = msg; photoCamMsg.hidden = false; }
+    else { photoCamMsg.hidden = true; photoCamMsg.textContent = ''; }
+  }
+  function stopPhotoCamera() {
+    photoStarting = false;
+    if (photoVideo) {
+      try { photoVideo.pause(); } catch (e) {}
+      try { photoVideo.srcObject = null; } catch (e) {}
+    }
+    if (photoStream) {
+      try {
+        var tracks = photoStream.getTracks ? photoStream.getTracks() : [];
+        for (var i = 0; i < tracks.length; i++) { try { tracks[i].stop(); } catch (e) {} }
+      } catch (e) {}
+      photoStream = null;
+    }
+  }
+  function startPhotoCamera() {
+    stopPhotoCamera();
+    setPhotoCamMsg('카메라 준비 중…');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setPhotoCamMsg('이 브라우저에서는 카메라를 열 수 없어요. 크롬에서 https 주소로 열어 주세요.');
+      return;
+    }
+    var hi = { video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false };
+    var lo = { video: { facingMode: { ideal: 'environment' } }, audio: false };
+    photoStarting = true;
+    function attach(stream) {
+      if (photoModal.hidden) {
+        try { stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+        photoStarting = false;
+        return;
+      }
+      photoStream = stream;
+      photoStarting = false;
+      if (photoVideo) {
+        photoVideo.srcObject = stream;
+        try { var pr = photoVideo.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+      }
+      setPhotoCamMsg('');
+    }
+    function fail(err) {
+      photoStarting = false;
+      if (photoModal.hidden) return;
+      var name = err && err.name ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'SecurityError') setPhotoCamMsg('카메라 권한이 꺼져 있어요. 주소창의 사이트 설정에서 카메라를 허용해 주세요.');
+      else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') setPhotoCamMsg('카메라를 찾을 수 없어요.');
+      else if (name === 'NotReadableError') setPhotoCamMsg('다른 앱이 카메라를 쓰고 있어요. 그 앱을 닫고 다시 열어 주세요.');
+      else setPhotoCamMsg('카메라를 열 수 없어요. (' + (name || '오류') + ')');
+    }
+    navigator.mediaDevices.getUserMedia(hi).then(attach, function () {
+      if (photoModal.hidden) { photoStarting = false; return; }
+      // 고해상도가 안 되면 기본 해상도로 다시 시도
+      navigator.mediaDevices.getUserMedia(lo).then(attach, fail);
+    }).catch(function (e) { fail(e); });
+  }
+  function photoFrameReady() {
+    return !!(photoStream && photoVideo && photoVideo.videoWidth > 0 && photoVideo.videoHeight > 0 &&
+      photoVideo.readyState >= 2 && !photoVideo.paused);
+  }
+  function snapPhotoFrameBlob() {
+    return new Promise(function (resolve) {
+      var vw = photoVideo.videoWidth, vh = photoVideo.videoHeight;
+      var cv = document.createElement('canvas');
+      cv.width = vw; cv.height = vh;
+      var c = cv.getContext('2d');
+      c.fillStyle = '#ffffff'; c.fillRect(0, 0, vw, vh);
+      c.drawImage(photoVideo, 0, 0, vw, vh);
+      var done = false;
+      function fin(b) { if (!done) { done = true; resolve(b); } }
+      try { cv.toBlob(fin, 'image/jpeg', 0.95); } catch (e) { fin(null); }
+      setTimeout(function () { fin(null); }, 4000);
+    });
+  }
+  function snapPhoto(kind) {
+    if (photoShotBusy) return;
+    if (!photoFrameReady()) {
+      toast(photoStarting ? '카메라 준비 중이에요' : '카메라가 아직 준비되지 않았어요');
+      return;
+    }
+    photoShotBusy = true;
+    snapPhotoFrameBlob().then(function (blob) {
+      if (!blob) { toast('촬영에 실패했어요'); return; }
+      var house = photoCurHouse() || '미지정';
+      if (!photoCounts[house] || typeof photoCounts[house] !== 'object') photoCounts[house] = { A: 0, B: 0 };
+      var n = photoCounts[house][kind] || 0;
+      var fname = photoSafeHouse(house) + '-' + kind + (n ? String(n + 1) : '') + '.jpg';
+      photoCounts[house][kind] = n + 1;
+      savePhotoCounts();
+      updatePhotoModal();
+      // 촬영 즉시 다운로드 — 확인창 없음, 크롬을 떠나지 않음
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        try { document.body.removeChild(a); } catch (e) {}
+        URL.revokeObjectURL(url);
+      }, 4000);
+      toast(fname + ' 저장했어요 (다운로드 폴더)');
+      vibrate(10);
+    }).catch(function (err) {
+      console.warn('사진 촬영 실패', err);
+      toast('촬영에 실패했어요');
+    }).then(function () { photoShotBusy = false; });
   }
   function openPhotoModal() {
     loadPhotoCounts();
@@ -1967,48 +2089,18 @@
     clearPointers();
     markModalOpen(photoModal);
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+    startPhotoCamera();
   }
   function closePhotoModal() {
+    stopPhotoCamera();
     if (photoModal && !photoModal.hidden) markModalClosed(photoModal);
-  }
-  function handlePhotoFile(kind, file) {
-    if (!file) return;
-    var house = photoCurHouse() || '미지정';
-    if (!photoCounts[house] || typeof photoCounts[house] !== 'object') photoCounts[house] = { A: 0, B: 0 };
-    var n = photoCounts[house][kind] || 0;
-    var fname = photoSafeHouse(house) + '-' + kind + (n ? String(n + 1) : '') + photoExt(file);
-    photoCounts[house][kind] = n + 1;
-    savePhotoCounts();
-    updatePhotoModal();
-    // 원본 File 그대로 다운로드 (리사이즈·재인코딩 없음)
-    var url = URL.createObjectURL(file);
-    var a = document.createElement('a');
-    a.href = url; a.download = fname;
-    document.body.appendChild(a);
-    a.click();
-    setTimeout(function () {
-      try { document.body.removeChild(a); } catch (e) {}
-      URL.revokeObjectURL(url);
-    }, 4000);
-    toast(fname + ' 저장했어요 (다운로드 폴더)');
-    vibrate(10);
   }
   if (photoBtn) photoBtn.addEventListener('click', openPhotoModal);
   if (photoClose) photoClose.addEventListener('click', function () { if (!modalClickAllowed(photoModal)) return; closePhotoModal(); });
   if (photoModal) photoModal.addEventListener('click', function (e) { if (e.target === photoModal && modalClickAllowed(photoModal)) closePhotoModal(); });
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
-  if (photoABtn) photoABtn.addEventListener('click', function () { if (photoInputA) photoInputA.click(); });
-  if (photoBBtn) photoBBtn.addEventListener('click', function () { if (photoInputB) photoInputB.click(); });
-  if (photoInputA) photoInputA.addEventListener('change', function () {
-    var f = photoInputA.files && photoInputA.files[0];
-    photoInputA.value = '';
-    if (f) handlePhotoFile('A', f);
-  });
-  if (photoInputB) photoInputB.addEventListener('change', function () {
-    var f = photoInputB.files && photoInputB.files[0];
-    photoInputB.value = '';
-    if (f) handlePhotoFile('B', f);
-  });
+  if (photoABtn) photoABtn.addEventListener('click', function () { snapPhoto('A'); });
+  if (photoBBtn) photoBBtn.addEventListener('click', function () { snapPhoto('B'); });
 
   // ── 히트 테스트 / 주석 조작 ────────────────────────────────────────────
   function distToSeg(px, py, ax, ay, bx, by) {
@@ -2747,7 +2839,16 @@
   window.addEventListener('pointercancel', onUp);
   canvas.addEventListener('lostpointercapture', onUp);
   window.addEventListener('blur', resetPointersSafe);
-  document.addEventListener('visibilitychange', function () { if (document.hidden) resetPointersSafe(); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      resetPointersSafe();
+      // v10: 앱이 뒤로 가면 카메라·RAM 즉시 해제, 돌아오면 모달이 열려 있을 때만 다시 켬
+      if (photoModal && !photoModal.hidden) stopPhotoCamera();
+      flushViewSave();
+    } else if (photoModal && !photoModal.hidden && !photoStream && !photoStarting) {
+      startPhotoCamera();
+    }
+  });
   canvas.addEventListener('pointerleave', function (e) {
     if (pdfJsDoc && e.pointerType === 'mouse' && pointers.size === 0 && draftPoly && draftPoly.hover) {
       draftPoly.hover = null;
@@ -3117,8 +3218,8 @@
   var WL_RECV_MATS = ['콘크리트', 'PE', 'PVC', '주철', '벽돌', '기타'];
   var WL_RECV_STATES = ['양호', '보통', '불량'];
   var WL_ROWS = [
-    { key: 'serial', label: '일련번호', hint: '자동입력(넘버링 연동)', type: 'text' },
-    { key: 'mapNo', label: '도엽번호', hint: '자동입력', type: 'text', hd: 'mapNo' },
+    { key: 'serial', label: '일련번호', hint: '넘버링연동', type: 'text' },
+    { key: 'mapNo', label: '도엽번호', type: 'text', hd: 'mapNo' },
     { key: 'dongri', label: '동/리', type: 'text' },
     { key: 'jibun', label: '지번', type: 'text' },
     { key: 'roadAddr', label: '도로명 주소', type: 'text', hd: 'roadAddr' },
@@ -3134,7 +3235,7 @@
     { key: 'indoorDrain', label: '8.옥내배수', type: 'choice', options: ['1.분류', '2.합류', '기타(내용)'], other: true },
     { key: 'pipeKind', label: '9.배수방식', csvLabel: '9.관거기능상종류', type: 'choice', options: ['1.합류', '2.오수', '3.우수'] },
     { key: 'gate', label: '10.대문', type: 'choice', options: ['유', '무'] },
-    { key: 'yardTap', label: '11.마당수도', hint: '유/무 (유 → 처마 자동)', type: 'choice', options: ['1.유', '2.무'] },
+    { key: 'yardTap', label: '11.마당수도', type: 'choice', options: ['1.유', '2.무'] },
     { key: 'eaves', label: '12.처마설치', csvLabel: '12.처마(차양막)설치', type: 'choice', options: ['1.유', '2.무'] },
     { key: 'notes', label: '13.비고', hint: '다중선택 가능', type: 'multi', options: ['1.지하배수펌프', '2.자체처리시설', '3.옥내정화조', '4.저지대-(M)', '5.오수받이(원형)', '6.오수받이(사각)', '7.공가', '8.폐가', '9.철거'] },
     { key: 'special', label: '14.특이사항', type: 'text' },
@@ -3286,7 +3387,8 @@
   function wlRecvText(v) {
     if (!v) return '';
     if (typeof v === 'string') return v;
-    return [v.mat, v.st, v.note].filter(Boolean).join(' · ');
+    // v10: 받이 3종은 한 줄에 꼭 들어가게 구분자를 ' · ' 대신 '·' 로 축소
+    return [v.mat, v.st, v.note].filter(Boolean).join('·');
   }
   function wlDisplayValue(row, col, ci) {
     if (row.type === 'text') return col[row.key] || '';
@@ -3307,19 +3409,6 @@
       return (v != null && v !== '') ? v : wlTextPlaceholder(row, ci);
     }
     return wlDisplayValue(row, col, ci);
-  }
-  function renderWorklogChips() {
-    if (!wl) return;
-    var defs = [['조사자', 'inspector'], ['조사일자', 'surveyDate'], ['처리구역', 'area'], ['처리분구', 'district']];
-    wlChips.innerHTML = '';
-    defs.forEach(function (d) {
-      var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-chip';
-      var val = wl.header[d[1]] || '';
-      if (d[1] === 'surveyDate' && wlLastSurveyDate) val = wlLastSurveyDate;
-      b.innerHTML = '<b>' + escHtml(d[0]) + '</b><span>' + escHtml(val || '—') + '</span>';
-      b.addEventListener('click', openWorklogSettings);
-      wlChips.appendChild(b);
-    });
   }
   // v8: 완료 열 / 현재 열 판정 (마지막으로 찍은 넘버링 기준)
   function wlSerialNum(s) {
@@ -3397,6 +3486,7 @@
           td.appendChild(inp);
         } else {
           td.classList.add('wl-td-choice');
+          if (row.type === 'recv') td.classList.add('wl-td-recv');
           var val = document.createElement('div'); val.className = 'wl-val'; val.dataset.col = String(ci); val.dataset.key = row.key;
           var txt = wlDisplayValue(row, col, ci);
           if (txt) val.textContent = txt; else val.classList.add('empty');
@@ -3412,7 +3502,6 @@
       tbody.appendChild(tr);
     });
     wlTable.appendChild(tbody);
-    renderWorklogChips();
     wlScroll.scrollLeft = prevLeft; wlScroll.scrollTop = prevTop;
     updateCopyBar();
   }
@@ -3579,9 +3668,20 @@
     if (v && typeof v === 'object') return JSON.parse(JSON.stringify(v));
     return v;
   }
+  // v10: 도로명 주소 스마트 복사 — 첫 번째 공백까지(포함)만 복사 (예: '안양천서로 249' → '안양천서로 ')
+  function wlCopyValueFor(ci, key) {
+    var raw = wlCellValueText(ci, key);
+    if (key === 'roadAddr') {
+      var t = String(raw == null ? '' : raw).trim();
+      var m = t.match(/\s/);
+      if (m && m.index >= 0) return t.slice(0, m.index + 1);
+      return t;
+    }
+    return raw;
+  }
   function updateCopyBar() {
     if (wlCopy) {
-      var txt = wlCellValueText(wlCopy.ci, wlCopy.key);
+      var txt = (wlCopy.val != null) ? wlCopy.val : wlCellValueText(wlCopy.ci, wlCopy.key);
       wlCopyText.textContent = '복사 중: ' + txt + ' (같은 행 탭 / 취소)';
       wlCopyBar.hidden = false;
     } else {
@@ -3592,7 +3692,7 @@
   function enterWlCopy(ci, key) {
     if (key === 'serial') return false;
     if (wlCellValueText(ci, key) === '') return false;
-    wlCopy = { ci: ci, key: key };
+    wlCopy = { ci: ci, key: key, val: wlCopyValueFor(ci, key) };
     Array.prototype.forEach.call(wlTable.querySelectorAll('.wl-copy-src'), function (el) { el.classList.remove('wl-copy-src'); });
     var td = wlTable.querySelector('.wl-td[data-col="' + ci + '"][data-key="' + key + '"]');
     if (td) td.classList.add('wl-copy-src');
@@ -3611,6 +3711,23 @@
     var key = wlCopy.key;
     var srcCol = wl.cols[wlCopy.ci], dstCol = wl.cols[tci];
     if (!srcCol || !dstCol) return;
+    // v10: 도로명 주소는 '안양천서로 ' 접두어만 넣고 바로 입력칸에 포커스(커서 끝, 공백 뒤) — 이어서 '23'만 치면 됨
+    if (key === 'roadAddr' && typeof wlCopy.val === 'string') {
+      dstCol[key] = wlCopy.val;
+      wlMarkManual(tci, key);
+      wlUpdateCell(tci, key);
+      saveWorklog();
+      var inp = wlTable.querySelector('input.wl-input[data-col="' + tci + '"][data-key="' + key + '"]');
+      if (inp) {
+        wlEditingDone = { ci: tci, key: key, inp: inp };
+        inp.readOnly = false;
+        try { inp.focus(); } catch (e) {}
+        try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+      }
+      toast('도로명 붙여넣기 · 이어서 입력하세요');
+      vibrate(10);
+      return;
+    }
     dstCol[key] = wlCloneVal(srcCol[key]);
     wlMarkManual(tci, key);
     wlUpdateCell(tci, key);
@@ -4413,7 +4530,7 @@
   pinOk.addEventListener('click', function (e) { e.preventDefault(); submitPin(); });
 
   // ── 초기화 ─────────────────────────────────────────────────────────────
-  initTheme();
+  document.documentElement.dataset.theme = 'light';
   initPinLock();
   loadNumberCfg();
   loadWorklog();
@@ -4538,9 +4655,20 @@
     numberPreviewText: function (cfg, n) { return numberPreviewText(cfg || numberCfg, n || 1); },
     getNumberCfg: function () { return { enabled: !!numberCfg.enabled, prefix: numberCfg.prefix, padDigits: numberCfg.padDigits }; },
     getWorklog: function () { return wl ? JSON.parse(JSON.stringify(wl)) : null; },
-    getTheme: function () { return currentTheme(); },
+    getTheme: function () { return 'light'; },
+    getPhotoState: function () {
+      var tracks = [];
+      try { if (photoStream && photoStream.getTracks) tracks = photoStream.getTracks().map(function (t) { return { kind: t.kind, readyState: t.readyState }; }); } catch (e) {}
+      return {
+        active: !!photoStream, tracks: tracks,
+        videoW: photoVideo ? photoVideo.videoWidth : 0, videoH: photoVideo ? photoVideo.videoHeight : 0,
+        readyState: photoVideo ? photoVideo.readyState : 0, paused: photoVideo ? photoVideo.paused : true,
+        hasSrc: !!(photoVideo && photoVideo.srcObject),
+        msg: photoCamMsg ? photoCamMsg.textContent : '', msgHidden: photoCamMsg ? photoCamMsg.hidden : true
+      };
+    },
     getSheetBoxes: function () { return JSON.parse(JSON.stringify(sheetBoxes)); },
-    getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key } : null; },
+    getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key, val: wlCopy.val } : null; },
     getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
     buildWorklogCsv: buildWorklogCsv,
     setWorklogOpen: setWorklogOpen,

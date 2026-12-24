@@ -1,10 +1,9 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#ffffff">
-<script>try{var _t=localStorage.getItem('pdfMarkupTheme_v1');document.documentElement.dataset.theme=(_t==='dark'?'dark':'light');}catch(e){document.documentElement.dataset.theme='light';}</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="배수설비">
@@ -29,7 +28,7 @@
     </div>
   </div>
 
-  <!-- ■ 상단 바 (v8: 3열 — 좌 [열기][다크] | 가운데 [작업일보] | 우 [↩][↪][저장]) -->
+  <!-- ■ 상단 바 (v10: 3열 — 좌 [열기] | 가운데 [작업일보][사진] | 우 [↩][↪][저장], 다크 버튼 제거) -->
   <header id="topbar">
     <div class="tb-group tb-left">
       <label class="tbtn accent open-label" id="openLabel">
@@ -37,7 +36,6 @@
         <span>열기</span>
         <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
       </label>
-      <button id="themeBtn" class="tbtn" type="button" title="테마 바꾸기" aria-label="테마 바꾸기"><span id="themeBtnLabel">다크</span></button>
       <select id="pageSelect" aria-label="페이지" hidden></select>
     </div>
     <div class="tb-center">
@@ -145,7 +143,6 @@
           <button type="button" id="wlSettingsBtn" class="wl-hbtn">설정</button>
         </div>
       </div>
-      <div class="wl-chips" id="wlChips"></div>
     </div>
     <div class="wl-scroll" id="wlScroll">
       <table class="wl-table" id="wlTable"></table>
@@ -213,7 +210,7 @@
     </div>
   </div>
 
-  <!-- ■ 사진 촬영 모달 (v9: 전경 -A / 그외 -B, 원본 고화질 그대로 저장) -->
+  <!-- ■ 사진 촬영 모달 (v10: 앱 자체 카메라 미리보기 + 전경 -A / 그외 -B 한 번에 촬영·즉시 저장) -->
   <div id="photoModal" class="modal" hidden>
     <div class="modal-card photo-card">
       <div class="photo-head">
@@ -221,16 +218,18 @@
         <span class="photo-house-label">세대 번호</span>
       </div>
       <input id="photoHouseInput" class="wl-other-input photo-house-input" type="text" placeholder="미지정" autocomplete="off" spellcheck="false" inputmode="text">
+      <div class="photo-cam">
+        <video id="photoVideo" playsinline autoplay muted></video>
+        <div id="photoCamMsg" class="photo-cam-msg" hidden></div>
+      </div>
       <div class="photo-btns">
         <button type="button" id="photoABtn" class="photo-btn"><strong>전경 -A</strong><span id="photoACount" class="photo-cnt"></span></button>
         <button type="button" id="photoBBtn" class="photo-btn"><strong>그외 -B</strong><span id="photoBCount" class="photo-cnt"></span></button>
       </div>
-      <p class="modal-help">촬영한 원본 화질 그대로 저장됩니다</p>
+      <p class="modal-help">버튼을 누르면 지금 화면을 촬영해 바로 저장합니다</p>
       <div class="modal-actions">
         <button type="button" id="photoClose" class="tbtn">닫기</button>
       </div>
-      <input type="file" id="photoInputA" accept="image/*" capture="environment" hidden>
-      <input type="file" id="photoInputB" accept="image/*" capture="environment" hidden>
     </div>
   </div>
 

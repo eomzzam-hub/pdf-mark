@@ -1,4 +1,4 @@
-/* symbols.js — v9: 9 vector symbols (집수받이 추가), geometry 1:1 with the original CAD blocks
+/* symbols.js — v10: 9 vector symbols (집수받이 + 오수받이와 동일한 우하단 그림자 초승달), geometry 1:1 with the original CAD blocks
  *
  * Source of truth: scratch/huyeongri/후영리.dxf blocks `_BS_주방 · _BS_수세식 · _BS_정화조 ·
  * _BS_오수받이 · _BS_우수받이 · _BS_마당수도 · _BS_수거식` (still rendered into the user's
@@ -106,9 +106,9 @@
     return ops;
   }
 
-  // ---- 4b. 집수받이 (v9: 오수받이 원 + X 그대로, 아래 사분면만 검정 채움) ------
+  // ---- 4b. 집수받이 (v10: 오수받이 완전 복제 — 원 + X + 우하단 그림자 초승달 + 아래 사분면 검정 채움) --
   // 오수받이 X선의 아래쪽 두 광선 끝(원 위의 점, r=0.6)과 아래 원호로 둘러싸인 부채꼴.
-  // 사용자 참고 이미지(집수받이.jpg)대로 그림자 초승달 없이 원 테두리 + X + 아래 채움만.
+  // v10: 오수받이(_BS_오수받이)와 동일한 그림자 초승달(shadowCircle)을 먼저 깔고 그 위에 흰 원·아래 채움·X.
   var JIPSU_A0 = Math.atan2(-0.417562362, -0.430861549);   // 왼쪽 아래 광선 끝 각도 (≈ -135.9°)
   var JIPSU_A1 = Math.atan2(-0.430861549, 0.417562362);    // 오른쪽 아래 광선 끝 각도 (≈ -45.9°)
   var JIPSU_FILL = (function () {
@@ -121,7 +121,7 @@
     return pts;
   })();
   function buildJipsu(ink) {
-    var ops = [mainCircle(SMALL, ink)];
+    var ops = [shadowCircle(SMALL), mainCircle(SMALL, ink)];
     ops.push({ op: 'path', close: true, fill: SHADOW, pts: PS(SMALL, JIPSU_FILL) });
     for (var i = 0; i < CX_LINES.length; i++) ops.push(seg(SMALL, CX_LINES[i][0], CX_LINES[i][1], TW, ink));
     return ops;
@@ -157,9 +157,8 @@
     ops.push({ op: 'path', close: true, fill: WHITE, pts: PS(VALVE, VALVE_TRI_R) });
     ops.push({ op: 'path', close: true, fill: SHADOW, join: 'miter', pts: PS(VALVE, VALVE_FILL) });
     for (var i = 0; i < VALVE_LINES.length; i++) ops.push(seg(VALVE, VALVE_LINES[i][0], VALVE_LINES[i][1], VALVE_LINES[i][2] ? SQW : TW, ink));
-    var stemOp = seg(VALVE, VALVE_STEM[0], VALVE_STEM[1], STEM, ink);
-    stemOp.trayWhite = true;   // v9: 트레이 아이콘에서만 세로선 흰색 (대문 가로 연결선과 동일). 도면·PDF·DXF 는 검정.
-    ops.push(stemOp);
+    // v10: 트레이에서도 도면과 같은 순수 검정 세로선 (흰 덧칠 제거)
+    ops.push(seg(VALVE, VALVE_STEM[0], VALVE_STEM[1], STEM, ink));
     return ops;
   }
 
@@ -178,8 +177,8 @@
   };
   function buildGate(ink) {
     var ops = [], g = GATE;
-    // connector line between the two outer squares (v6.4: white only inside the tray icon)
-    ops.push({ op: 'line', pts: [[g.outerX1L, 50], [g.outerX0R, 50]], stroke: ink, w: 0.85, cap: 'butt', trayWhite: true });
+    // connector line between the two outer squares (v10: pure black in tray too — no white override)
+    ops.push({ op: 'line', pts: [[g.outerX1L, 50], [g.outerX0R, 50]], stroke: ink, w: 0.85, cap: 'butt' });
     // outer squares (white fill + ink outline)
     ops.push({
       op: 'path', close: true, fill: WHITE, stroke: ink, w: 0.85, join: 'miter',
@@ -271,7 +270,7 @@
   function f(n) { return (Math.round(n * 100) / 100).toString(); }
 
   // ---- SVG string (for the symbol tray) -----------------------------------
-  // opts.tray=true: 대문 가로 연결선만 흰색(어두운 트레이 배경에서 보이도록). 도면·PDF·DXF 는 검정 유지.
+  // v10: 트레이 전용 흰 선 덧칠 제거 — 마당수도 세로대·대문 가로선 모두 도면과 같은 검정(#000000).
   function svgFor(id, size, opts) {
     opts = opts || {};
     var sym = get(id);
@@ -284,9 +283,8 @@
         body += '<circle cx="' + f(op.cx) + '" cy="' + f(op.cy) + '" r="' + f(op.r) + '" fill="' + (op.fill || 'none') + '"' +
           (op.stroke ? ' stroke="' + op.stroke + '" stroke-width="' + f(op.w) + '"' : '') + '/>';
       } else if (op.op === 'line') {
-        var lc = (op.trayWhite && opts.tray) ? WHITE : op.stroke;
         body += '<line x1="' + f(op.pts[0][0]) + '" y1="' + f(op.pts[0][1]) + '" x2="' + f(op.pts[1][0]) + '" y2="' + f(op.pts[1][1]) +
-          '" stroke="' + lc + '" stroke-width="' + f(op.w) + '" stroke-linecap="' + (op.cap || 'butt') + '"/>';
+          '" stroke="' + op.stroke + '" stroke-width="' + f(op.w) + '" stroke-linecap="' + (op.cap || 'butt') + '"/>';
       } else {
         var pts = op.pts.map(function (p) { return f(p[0]) + ',' + f(p[1]); }).join(' ');
         var tag = op.close ? 'polygon' : 'polyline';
@@ -505,14 +503,16 @@
       { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
       { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
     ] },
-    // v9 집수받이: 오수받이 원 + X 두 선 + 아래 사분면 SOLID HATCH (중심 → 왼아래 끝 → 원호 → 오른아래 끝)
+    // v10 집수받이: 오수받이 완전 복제(그림자 초승달 HATCH + ARC + 원 + X) + 아래 사분면 SOLID HATCH
     jipsu: { org: SMALL, prims: [
+      { t: 'hatch', paths: [CRESCENT_SMALL], seed: [0.2489479, -0.6425246], pxsize: 0.00287234 },
       { t: 'hatch', paths: [[
         [0, 0, 0],
         [-0.430861549, -0.417562362, 0.414213562],
         [0.417562362, -0.430861549, 0]
       ]], seed: [0.0, -0.25], pxsize: 0.00287234 },
       { t: 'circle', cx: 0, cy: 0, r: 0.6 },
+      { t: 'arc', cx: 0.05174749, cy: -0.120637929, r: 0.6, a0: 196.9367, a1: 29.49701 },
       { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
       { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
     ] },
