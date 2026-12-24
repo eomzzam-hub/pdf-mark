@@ -49,7 +49,7 @@
   var FONT = '"Noto Sans KR","Noto Sans CJK KR","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif';
 
   // ── 고정 사양 (v6) — 레이어 고유색·굵기, 사용자가 바꿀 수 없음 ──────────
-  var SYMBOL_SIZE = 1.0;                  // 실척 (후영리 도면 기준 1.0pt = 실제 _BS_주방 0.87pt급)
+  var SYMBOL_SIZE = 1.0;                  // 실척 (v6.4: 원본 CAD 블록 1:1 = 큰 원 Ø0.885pt·정화조/작은 원 0.664pt, 후영리-Model.pdf 실측 0.5533pt/unit)
   var SYMBOL_COLOR = '#000000';           // 심볼 고정 검정 (DXF ACI 7)
   var LINE_WIDTH = 0.06;                  // 기본 선 굵기 (pt): 연결관·배수관·NEW-폴리·펜 — 화면·PDF 동일 (DXF 0.01 / NEW 0)
   var EST_WIDTH = 0.1;                    // 추정관거(파란선) 굵기 (pt): 기본의 약 1.67배
@@ -1160,7 +1160,7 @@
       b.dataset.idx = String(idx);
       b.setAttribute('aria-label', sym.num + ' ' + sym.name);
       b.title = sym.num + ' ' + sym.name;
-      b.innerHTML = '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44);
+      b.innerHTML = '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44, { tray: true });
       b.addEventListener('click', function () {
         currentSymbol = idx;
         Array.prototype.forEach.call(trayItems.children, function (el, i) { el.classList.toggle('on', i === idx); });
@@ -2390,9 +2390,40 @@
           blockDefs += p(0, 'LWPOLYLINE') + p(5, nh()) + p(330, brecH) +
             p(100, 'AcDbEntity') + p(8, '0') + p(100, 'AcDbPolyline') +
             p(90, pr.pts.length) + p(70, pr.closed ? 1 : 0);
+          if (pr.w) blockDefs += p(43, nf(pr.w));
           for (var vi = 0; vi < pr.pts.length; vi++) {
             blockDefs += p(10, nf(pr.pts[vi][0])) + p(20, nf(pr.pts[vi][1]));
           }
+        } else if (pr.t === 'arc') {
+          blockDefs += p(0, 'ARC') + p(5, nh()) + p(330, brecH) +
+            p(100, 'AcDbEntity') + p(8, '0') + p(100, 'AcDbCircle') +
+            p(10, nf(pr.cx)) + p(20, nf(pr.cy)) + p(30, 0) + p(40, nf(pr.r)) +
+            p(100, 'AcDbArc') + p(50, nf(pr.a0)) + p(51, nf(pr.a1));
+        } else if (pr.t === 'hatch' || pr.t === 'hatchpat') {
+          var isPat = pr.t === 'hatchpat';
+          var hx = p(0, 'HATCH') + p(5, nh()) + p(330, brecH) +
+            p(100, 'AcDbEntity') + p(8, '0') + p(100, 'AcDbHatch') +
+            p(10, 0) + p(20, 0) + p(30, 0) + p(210, 0) + p(220, 0) + p(230, 1) +
+            p(2, isPat ? pr.pattern : 'SOLID') + p(70, isPat ? 0 : 1) + p(71, 0) + p(91, pr.paths.length);
+          for (var hi = 0; hi < pr.paths.length; hi++) {
+            var hpath = pr.paths[hi];
+            hx += p(92, 7) + p(72, 1) + p(73, 1) + p(93, hpath.length);
+            for (var hj = 0; hj < hpath.length; hj++) {
+              hx += p(10, nf(hpath[hj][0])) + p(20, nf(hpath[hj][1])) + p(42, nf(hpath[hj][2] || 0));
+            }
+            hx += p(97, 0);
+          }
+          hx += p(75, 0) + p(76, 1);
+          if (isPat) {
+            hx += p(52, nf(pr.angle)) + p(41, nf(pr.scale)) + p(77, 0) + p(78, pr.lines.length);
+            for (var hl = 0; hl < pr.lines.length; hl++) {
+              var ln = pr.lines[hl];
+              hx += p(53, nf(ln.angle)) + p(43, nf(ln.base[0])) + p(44, nf(ln.base[1])) +
+                p(45, nf(ln.offset[0])) + p(46, nf(ln.offset[1])) + p(79, 0);
+            }
+          }
+          hx += p(47, nf(pr.pxsize || 0.0025)) + p(98, 1) + p(10, nf(pr.seed ? pr.seed[0] : 0)) + p(20, nf(pr.seed ? pr.seed[1] : 0));
+          blockDefs += hx;
         } else if (pr.t === 'solid') {
           var sp = pr.pts;
           var order4 = sp.length >= 4 ? [sp[0], sp[1], sp[3], sp[2]] : sp;

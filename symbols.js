@@ -1,9 +1,20 @@
-/* symbols.js — exact 8 vector symbols (shared by SVG preview, canvas overlay, PDF export, DXF blocks)
+/* symbols.js — v6.4: 8 vector symbols, geometry 1:1 with the original CAD blocks
  *
- * Local coordinate box: 0..100 (y down). Every symbol is drawn in the same
- * order: bottom-right black shadow first, white fill shapes, then ink strokes.
- * The 대문 (gate) matches the real CAD block proportions (two outer squares with
- * solid black inner squares joined by a horizontal line; 1.68 x 0.39 at size 1.0pt).
+ * Source of truth: scratch/huyeongri/후영리.dxf blocks `_BS_주방 · _BS_수세식 · _BS_정화조 ·
+ * _BS_오수받이 · _BS_우수받이 · _BS_마당수도 · _BS_수거식` (still rendered into the user's
+ * reference sheet `261125-추가조사분측량_전체분-출력용rev01-*.jpg`, 121.8 px per CAD unit).
+ *
+ * Scale: in 후영리-Model.pdf 1 CAD block unit = 0.5533 pt (fit on 23 text pairs).
+ *        Symbol box: 100 box units = `size` pt, so 1 CAD unit = 55.33 box units (U).
+ *        At the fixed default size 1.0 pt that gives the exact real sizes:
+ *          주방/수세식/수거식 circle  Ø 0.885 pt  (r 0.8 unit)
+ *          정화조 square              0.664 pt   (1.2 unit)
+ *          오수받이/우수받이 circle   Ø 0.664 pt  (r 0.6 unit)
+ *          마당수도 bow-tie           0.664 pt × 0.664 pt, stem +0.590 pt
+ *          대문 (unchanged, separate _BS_대문 proportions)
+ *
+ * Every symbol is drawn in the same order: black shadow fill first, white fill shapes,
+ * then ink strokes. Colour is always pure black (DXF ACI 7).
  */
 (function (global) {
   'use strict';
@@ -12,99 +23,120 @@
   var WHITE = '#ffffff';
   var SHADOW = '#000000';
 
-  // Base circle geometry measured from the reference image
-  // (circle diameter 194px, shadow offset 10px / 20px, outline ~1.5px)
-  var C = {
-    cx: 50, cy: 45, r: 44.2,
-    shx: 4.5, shy: 9.0,
-    ow: 0.8
-  };
+  // ---- CAD unit → box unit ------------------------------------------------
+  var U = 55.33;         // box units per CAD unit (size 1.0 기준)
+  var S = 0.5533;        // pt per CAD unit in the exported DXF block (0.01 pt per box unit)
+  // 획 굵기 — 원본 참고 이미지(121 px/unit) 실측:
+  //   원 테두리 1.20px · 사각형/밸브 세로변 1.39px · 빗금 0.8px
+  //   K·W 글자획 13.35px (0.110 unit) · 마당수도 세로대 7.38px (0.061 unit)
+  var TW = 0.55;         // 가는 선 (원 테두리·대각선)  ≈ 1.2px @121px/unit
+  var SQW = 0.63;        // 정화조 사각형 테두리 · 마당수도 좌우 세로변 ≈ 1.39px
+  var HW = 0.40;         // 수거식 빗금 선 ≈ 0.8px
+  var BAR = 0.1103 * U;  // 글자 굵은 획 = 6.10 box
+  var STEM = 0.061 * U;  // 마당수도 세로대 = 3.375 box
 
-  function circleBase(ops, ink) {
-    ops.push({ op: 'circle', cx: C.cx + C.shx, cy: C.cy + C.shy, r: C.r, fill: SHADOW });
-    ops.push({ op: 'circle', cx: C.cx, cy: C.cy, r: C.r, fill: WHITE, stroke: ink, w: C.ow });
+  // CAD 원점 (0,0) 이 놓이는 box 좌표 — 그림자 포함 외곽 bbox 를 0..100 안에 정중앙 배치.
+  var BIG   = { ox: 48.091, oy: 45.550, r: 0.8, sh: [0.0689967, -0.1608506] };  // 주방·수세식·수거식
+  var SMALL = { ox: 48.568, oy: 46.662, r: 0.6, sh: [0.0517475, -0.1206379] };  // 오수받이·우수받이
+  var SQX   = { ox: 48.236, oy: 47.466 };                                         // 정화조
+  var VALVE = { ox: 47.697, oy: 58.808 };                                         // 마당수도
+
+  function P(o, p) { return [o.ox + p[0] * U, o.oy - p[1] * U]; }
+  function PS(o, arr) {
+    var out = [];
+    for (var i = 0; i < arr.length; i++) out.push(P(o, arr[i]));
+    return out;
+  }
+  function seg(o, a, b, w, ink) {
+    return { op: 'line', pts: [P(o, a), P(o, b)], stroke: ink, w: w, cap: 'butt' };
+  }
+  function shadowCircle(o) {
+    return { op: 'circle', cx: o.ox + o.sh[0] * U, cy: o.oy - o.sh[1] * U, r: o.r * U, fill: SHADOW };
+  }
+  function mainCircle(o, ink) {
+    return { op: 'circle', cx: o.ox, cy: o.oy, r: o.r * U, fill: WHITE, stroke: ink, w: TW };
   }
 
-  // ---- 1. 주방 (Circle + bold K) -----------------------------------------
+  // ---- 1. 주방 (_BS_주방: Circle + bold K strokes) -------------------------
+  var K_BARS = [
+    [[-0.1880142, -0.0886315], [0.3004984, 0.3994636]],       // 위쪽 대각획
+    [[-0.0214774, 0.0555816], [0.3227172, -0.4103337]],       // 아래쪽 대각획
+    [[-0.2102331, 0.3994636], [-0.2102331, -0.4214299]]       // 세로획
+  ];
   function buildK(ink) {
-    var ops = [];
-    circleBase(ops, ink);
-    ops.push({ op: 'line', pts: [[38.0, 21.8], [38.0, 70.1]], stroke: ink, w: 6.0, cap: 'butt' });
-    ops.push({ op: 'line', pts: [[40.0, 44.6], [66.6, 21.2]], stroke: ink, w: 5.7, cap: 'butt' });
-    ops.push({ op: 'line', pts: [[42.0, 45.2], [67.0, 69.3]], stroke: ink, w: 5.7, cap: 'butt' });
+    var ops = [shadowCircle(BIG), mainCircle(BIG, ink)];
+    for (var i = 0; i < K_BARS.length; i++) ops.push(seg(BIG, K_BARS[i][0], K_BARS[i][1], BAR, ink));
     return ops;
   }
 
-  // ---- 2. 수세식 (Circle + bold W) ---------------------------------------
+  // ---- 2. 수세식 (_BS_수세식: Circle + bold W strokes) ---------------------
+  var W_PTS = [
+    [-0.4607569, 0.3764663], [-0.2240189, -0.4399913], [-0.0082485, 0.3642391],
+    [0.2037454, -0.4422407], [0.4198170, 0.3723821]
+  ];
   function buildW(ink) {
-    var ops = [];
-    circleBase(ops, ink);
-    ops.push({
-      op: 'path', close: false, stroke: ink, w: 6.2, cap: 'round', join: 'round',
-      pts: [[25.0, 20.5], [37.8, 64.5], [50.1, 21.4], [62.4, 64.5], [75.1, 20.5]]
-    });
+    var ops = [shadowCircle(BIG), mainCircle(BIG, ink)];
+    for (var i = 0; i + 1 < W_PTS.length; i++) ops.push(seg(BIG, W_PTS[i], W_PTS[i + 1], BAR, ink));
     return ops;
   }
 
-  // ---- 3. 정화조 (Square + X diagonals) ----------------------------------
+  // ---- 3. 정화조 (_BS_정화조: square + X diagonals + right/bottom shadow) --
+  var SQ_SQUARE = [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]];
+  var SQ_SHADOW = [
+    [0.6637782, 0.5135777], [0.6, 0.6], [0.6, -0.6], [-0.6, -0.6],
+    [-0.5362218, -0.6915954], [0.6637782, -0.6915954]
+  ];
   function buildSqX(ink) {
     var ops = [];
-    var x0 = 2, y0 = 2, s = 92, dx = 5, dy = 6;
-    ops.push({ op: 'path', pts: [[x0 + dx, y0 + dy], [x0 + s + dx, y0 + dy], [x0 + s + dx, y0 + s + dy], [x0 + dx, y0 + s + dy]], close: true, fill: SHADOW });
-    ops.push({
-      op: 'path',
-      pts: [[x0, y0], [x0 + s, y0], [x0 + s, y0 + s], [x0, y0 + s]],
-      close: true, fill: WHITE, stroke: ink, w: 0.8, join: 'miter'
-    });
-    ops.push({ op: 'line', pts: [[x0, y0], [x0 + s, y0 + s]], stroke: ink, w: 0.72, cap: 'butt' });
-    ops.push({ op: 'line', pts: [[x0 + s, y0], [x0, y0 + s]], stroke: ink, w: 0.72, cap: 'butt' });
+    ops.push({ op: 'path', close: true, fill: SHADOW, pts: PS(SQX, SQ_SHADOW) });
+    ops.push({ op: 'path', close: true, fill: WHITE, stroke: ink, w: SQW, join: 'miter', pts: PS(SQX, SQ_SQUARE) });
+    ops.push(seg(SQX, [0.6, -0.6], [-0.6, 0.6], TW, ink));
+    ops.push(seg(SQX, [-0.6, -0.6], [0.6, 0.6], TW, ink));
     return ops;
   }
 
-  // ---- 4. 오수받이 (Circle + X) ------------------------------------------
+  // ---- 4. 오수받이 (_BS_오수받이: small circle + X) -------------------------
+  var CX_LINES = [
+    [[-0.4175624, 0.4308615], [0.4175624, -0.4308615]],
+    [[-0.4308615, -0.4175624], [0.4308615, 0.4175624]]
+  ];
   function buildCX(ink) {
-    var ops = [];
-    circleBase(ops, ink);
-    var d = C.r * Math.SQRT1_2;
-    ops.push({ op: 'line', pts: [[C.cx - d, C.cy - d], [C.cx + d, C.cy + d]], stroke: ink, w: 0.72, cap: 'butt' });
-    ops.push({ op: 'line', pts: [[C.cx + d, C.cy - d], [C.cx - d, C.cy + d]], stroke: ink, w: 0.72, cap: 'butt' });
+    var ops = [shadowCircle(SMALL), mainCircle(SMALL, ink)];
+    for (var i = 0; i < CX_LINES.length; i++) ops.push(seg(SMALL, CX_LINES[i][0], CX_LINES[i][1], TW, ink));
     return ops;
   }
 
-  // ---- 5. 우수받이 (Circle + single diagonal slash) -----------------------
+  // ---- 5. 우수받이 (_BS_우수받이: small circle + single diagonal) -----------
   function buildSlash(ink) {
-    var ops = [];
-    circleBase(ops, ink);
-    var d = C.r * Math.SQRT1_2;
-    ops.push({ op: 'line', stroke: ink, w: 0.72, cap: 'butt', pts: [[C.cx - d, C.cy + d], [C.cx + d, C.cy - d]] });
+    var ops = [shadowCircle(SMALL), mainCircle(SMALL, ink)];
+    ops.push(seg(SMALL, [0.4314663, 0.4169374], [-0.4314663, -0.4169374], TW, ink));
     return ops;
   }
 
-  // ---- 6. 마당수도 (Valve / bow-tie) -------------------------------------
+  // ---- 6. 마당수도 (_BS_마당수도: hollow bow-tie + black V legs/shadow bar + stem) ----
+  // Thin bow-tie: two hollow triangles (white fill) bounded by x=±0.6 and the X diagonals.
+  // Black solid polygon = thick V arms + right shadow bar (exact CAD HATCH boundary).
+  var VALVE_FILL = [
+    [0.0060733, -0.0951229], [0.6832323, -0.7722818], [0.6832323, 0.4277182],
+    [0.6, 0.3444859], [0.6, -0.6], [0.0, 0.0],
+    [-0.5737891, -0.5737891], [-0.5737891, -0.6749853]
+  ];
+  var VALVE_TRI_L = [[-0.6, 0.6], [-0.6, -0.6], [0.0, 0.0]];
+  var VALVE_TRI_R = [[0.6, 0.6], [0.6, -0.6], [0.0, 0.0]];
+  var VALVE_LINES = [
+    [[-0.6, 0.6], [-0.6, -0.6], 1],
+    [[0.6, -0.6], [0.6, 0.6], 1],
+    [[-0.6, -0.6], [0.6, 0.6], 0],
+    [[0.6, -0.6], [-0.6, 0.6], 0]
+  ];
+  var VALVE_STEM = [[0.0, 0.0], [0.0, 1.0656486]];
   function buildValve(ink) {
     var ops = [];
-    var xl = 15.0, xr = 79.7, ax = 47.6;
-    var yTop = 25.0, yBot = 91.5;
-    var yApexThin = 59.4, yApexThick = 60.7;
-    var shx = 4.9, shy = 6.25;
-
-    ops.push({
-      op: 'path', close: true, fill: SHADOW,
-      pts: [[xr + shx, yTop + shy], [ax + shx, yApexThin + shy], [xr + shx, yBot + shy]]
-    });
-    ops.push({
-      op: 'path', close: true, fill: WHITE, stroke: ink, w: 0.7, join: 'miter',
-      pts: [[xl, yTop], [ax, yApexThin], [xl, yBot]]
-    });
-    ops.push({
-      op: 'path', close: true, fill: WHITE, stroke: ink, w: 0.7, join: 'miter',
-      pts: [[xr, yTop], [ax, yApexThin], [xr, yBot]]
-    });
-    ops.push({ op: 'line', pts: [[ax, 0], [ax, yApexThick]], stroke: ink, w: 3.15, cap: 'butt' });
-    ops.push({
-      op: 'path', close: false, stroke: ink, w: 4.0, cap: 'butt', join: 'miter',
-      pts: [[xl, yBot], [ax, yApexThick], [xr, yBot]]
-    });
+    ops.push({ op: 'path', close: true, fill: WHITE, pts: PS(VALVE, VALVE_TRI_L) });
+    ops.push({ op: 'path', close: true, fill: WHITE, pts: PS(VALVE, VALVE_TRI_R) });
+    ops.push({ op: 'path', close: true, fill: SHADOW, join: 'miter', pts: PS(VALVE, VALVE_FILL) });
+    for (var i = 0; i < VALVE_LINES.length; i++) ops.push(seg(VALVE, VALVE_LINES[i][0], VALVE_LINES[i][1], VALVE_LINES[i][2] ? SQW : TW, ink));
+    ops.push(seg(VALVE, VALVE_STEM[0], VALVE_STEM[1], STEM, ink));
     return ops;
   }
 
@@ -123,8 +155,8 @@
   };
   function buildGate(ink) {
     var ops = [], g = GATE;
-    // connector line between the two outer squares
-    ops.push({ op: 'line', pts: [[g.outerX1L, 50], [g.outerX0R, 50]], stroke: ink, w: 0.85, cap: 'butt' });
+    // connector line between the two outer squares (v6.4: white only inside the tray icon)
+    ops.push({ op: 'line', pts: [[g.outerX1L, 50], [g.outerX0R, 50]], stroke: ink, w: 0.85, cap: 'butt', trayWhite: true });
     // outer squares (white fill + ink outline)
     ops.push({
       op: 'path', close: true, fill: WHITE, stroke: ink, w: 0.85, join: 'miter',
@@ -146,47 +178,59 @@
     return ops;
   }
 
-  // ---- 8. 수거식 (Circle + 45° hatch lines) ------------------------------
+  // ---- 8. 수거식 (_BS_수거식: Circle + ANSI32 hatch, scale 0.016) ----------
+  // 21 diagonal lines = ANSI32 (scale 0.016) pattern lines of _BS_수거식 clipped to the r=0.8
+  // circle (2 families: period +0.215526 in c=X-Y, second family c+0.07184 → perpendicular
+  // gaps 6.2 px / 12.4 px at 121.6 px/unit). Phase shifted -0.018 c (1.55 px) to overlay the
+  // user's reference sheet exactly (measured from the sheet). Count: 21 visible lines.
+  var HATCH_LINES = [
+    [[-0.67771, 0.42510], [-0.42510, 0.67771]],
+    [[-0.74846, 0.28251], [-0.28251, 0.74846]],
+    [[-0.79461, 0.09267], [-0.09267, 0.79461]],
+    [[-0.79985, 0.01559], [-0.01559, 0.79985]],
+    [[-0.79105, -0.11930], [0.11930, 0.79105]],
+    [[-0.77957, -0.17965], [0.17965, 0.77957]],
+    [[-0.74577, -0.28954], [0.28954, 0.74577]],
+    [[-0.72423, -0.33984], [0.33984, 0.72423]],
+    [[-0.67309, -0.43238], [0.43238, 0.67309]],
+    [[-0.64378, -0.47492], [0.47492, 0.64378]],
+    [[-0.57813, -0.55296], [0.55296, 0.57813]],
+    [[-0.54187, -0.58854], [0.58854, 0.54187]],
+    [[-0.46245, -0.65280], [0.65280, 0.46245]],
+    [[-0.41919, -0.68138], [0.68138, 0.41919]],
+    [[-0.32509, -0.73097], [0.73097, 0.32509]],
+    [[-0.27392, -0.75164], [0.75164, 0.27392]],
+    [[-0.16202, -0.78342], [0.78342, 0.16202]],
+    [[-0.10043, -0.79367], [0.79367, 0.10043]],
+    [[0.03782, -0.79911], [0.79911, -0.03782]],
+    [[0.11744, -0.79133], [0.79133, -0.11744]],
+    [[0.31866, -0.73380], [0.73380, -0.31866]]
+  ];
   function buildHatch(ink) {
-    var ops = [];
-    circleBase(ops, ink);
-    var R = C.r - 0.15, cx = C.cx, cy = C.cy, lw = 0.62;
-    var pairStep = 12.33, halfPair = 2.095;
-    for (var j = -5; j <= 5; j++) {
-      var base = j * pairStep;
-      for (var s = -1; s <= 1; s += 2) {
-        var d = base + s * halfPair;
-        if (Math.abs(d) > R * Math.SQRT2 * 0.985) continue;
-        var h = Math.sqrt(R * R - (d * d) / 2);
-        var mx = cx + d / 2, my = cy + d / 2;
-        var ux = Math.SQRT1_2, uy = -Math.SQRT1_2;
-        var radialPerp = Math.abs(d) / (R * Math.SQRT2);
-        var inset = (lw / 2) * radialPerp + 0.05;
-        var hh = Math.max(0, h - inset);
-        if (hh < 1.4) continue;
-        ops.push({
-          op: 'line', stroke: ink, w: lw, cap: 'butt',
-          pts: [[mx - hh * ux, my - hh * uy], [mx + hh * ux, my + hh * uy]]
-        });
-      }
-    }
+    var ops = [shadowCircle(BIG), mainCircle(BIG, ink)];
+    for (var i = 0; i < HATCH_LINES.length; i++) ops.push(seg(BIG, HATCH_LINES[i][0], HATCH_LINES[i][1], HW, ink));
     return ops;
   }
 
   // Outer boundary shapes in the 100-unit symbol box (used for polyline snapping)
-  var CIRCLE_BOUND = { type: 'circle', cx: 50, cy: 45, r: 44.4 };
+  var BIG_BOUND = { type: 'circle', cx: BIG.ox, cy: BIG.oy, r: BIG.r * U };
+  var SMALL_BOUND = { type: 'circle', cx: SMALL.ox, cy: SMALL.oy, r: SMALL.r * U };
+  var SQX_BOUND = { type: 'rect', cx: SQX.ox, cy: SQX.oy, x0: P(SQX, [-0.6, 0.6])[0], y0: P(SQX, [-0.6, 0.6])[1], x1: P(SQX, [0.6, -0.6])[0], y1: P(SQX, [0.6, -0.6])[1] };
+  var VALVE_BOX_TL = P(VALVE, [-0.6, 1.0656486 + 0.025]);
+  var VALVE_BOX_BR = P(VALVE, [0.68323, -0.77228]);
+  var VALVE_BOUND = { type: 'rect', cx: (VALVE_BOX_TL[0] + VALVE_BOX_BR[0]) / 2, cy: (VALVE_BOX_TL[1] + VALVE_BOX_BR[1]) / 2, x0: VALVE_BOX_TL[0], y0: VALVE_BOX_TL[1], x1: VALVE_BOX_BR[0], y1: VALVE_BOX_BR[1] };
   var GATE_BOUND = { type: 'rect', cx: 50, cy: 50, x0: -34.044, y0: 30.682, x1: 134.044, y1: 69.318 };
 
   // Tray order (left → right), Korean names, DXF layers and ACI colors — EXACT v5 order.
   var SYMBOLS = [
-    { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     aci: 7, build: buildK,     bound: CIRCLE_BOUND },
-    { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   aci: 7, build: buildW,     bound: CIRCLE_BOUND },
-    { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   aci: 7, build: buildSqX,   bound: { type: 'rect', cx: 50, cy: 50, x0: 2, y0: 2, x1: 94, y1: 94 } },
-    { id: 'cx',    num: 4, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: CIRCLE_BOUND },
-    { id: 'slash', num: 5, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: CIRCLE_BOUND },
-    { id: 'valve', num: 6, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: { type: 'rect', cx: 47.35, cy: 45.75, x0: 15, y0: 0, x1: 79.7, y1: 91.5 } },
-    { id: 'gate',  num: 7, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND, viewBox: '-38 24 176 52' },
-    { id: 'hatch', num: 8, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: CIRCLE_BOUND }
+    { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     aci: 7, build: buildK,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
+    { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   aci: 7, build: buildW,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
+    { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   aci: 7, build: buildSqX,   bound: SQX_BOUND,   org: [SQX.ox, SQX.oy] },
+    { id: 'cx',    num: 4, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'slash', num: 5, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'valve', num: 6, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
+    { id: 'gate',  num: 7, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
+    { id: 'hatch', num: 8, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
   ];
 
   var MIN_PDF_STROKE = 0.025;
@@ -203,6 +247,7 @@
   function f(n) { return (Math.round(n * 100) / 100).toString(); }
 
   // ---- SVG string (for the symbol tray) -----------------------------------
+  // opts.tray=true: 대문 가로 연결선만 흰색(어두운 트레이 배경에서 보이도록). 도면·PDF·DXF 는 검정 유지.
   function svgFor(id, size, opts) {
     opts = opts || {};
     var sym = get(id);
@@ -215,8 +260,9 @@
         body += '<circle cx="' + f(op.cx) + '" cy="' + f(op.cy) + '" r="' + f(op.r) + '" fill="' + (op.fill || 'none') + '"' +
           (op.stroke ? ' stroke="' + op.stroke + '" stroke-width="' + f(op.w) + '"' : '') + '/>';
       } else if (op.op === 'line') {
+        var lc = (op.trayWhite && opts.tray) ? WHITE : op.stroke;
         body += '<line x1="' + f(op.pts[0][0]) + '" y1="' + f(op.pts[0][1]) + '" x2="' + f(op.pts[1][0]) + '" y2="' + f(op.pts[1][1]) +
-          '" stroke="' + op.stroke + '" stroke-width="' + f(op.w) + '" stroke-linecap="' + (op.cap || 'butt') + '"/>';
+          '" stroke="' + lc + '" stroke-width="' + f(op.w) + '" stroke-linecap="' + (op.cap || 'butt') + '"/>';
       } else {
         var pts = op.pts.map(function (p) { return f(p[0]) + ',' + f(p[1]); }).join(' ');
         var tag = op.close ? 'polygon' : 'polyline';
@@ -398,26 +444,136 @@
   }
 
   // ---- DXF block geometry (page pt units relative to insert point, CAD y-up) ----
+  // v6.4: explicit translation of the original `_BS_*` block entities (incl. solid
+  // HATCH shadows, ANSI32 hatch pattern of 수거식, bulge arcs and global widths).
+  // Coordinates are original CAD block units (y up); S = 0.5533 pt per unit.
+  var CRESCENT_BIG = [[0.7653018, 0.2330519, -0.0740351], [0.8, 0.0, -0.7708198], [-0.6963051, -0.3939025, 1.1160878]];
+  var CRESCENT_SMALL = [[0.5739763, 0.174789, -0.0740351], [0.6, 0.0, -0.7708198], [-0.5222288, -0.2954269, 1.1160878]];
+  var DXF_GEO = {
+    k: { org: BIG, prims: [
+      { t: 'poly', w: 0.1, pts: [[-0.188014243, -0.088631467], [0.300498427, 0.399463645]] },
+      { t: 'poly', w: 0.1, pts: [[-0.021477413, 0.055581594], [0.322717239, -0.41033366]] },
+      { t: 'circle', cx: 0, cy: 0, r: 0.8 },
+      { t: 'arc', cx: 0.068996653, cy: -0.160850573, r: 0.8, a0: 196.9367, a1: 29.49701 },
+      { t: 'hatch', paths: [CRESCENT_BIG], seed: [0.3319305, -0.8566994], pxsize: 0.00287234 },
+      { t: 'poly', w: 0.1, pts: [[-0.210233055, 0.399463645], [-0.210233055, -0.421429872]] }
+    ] },
+    w: { org: BIG, prims: [
+      { t: 'hatch', paths: [CRESCENT_BIG], seed: [0.3319305, -0.8566994], pxsize: 0.00287234 },
+      { t: 'circle', cx: 0, cy: 0, r: 0.8 },
+      { t: 'arc', cx: 0.068996653, cy: -0.160850573, r: 0.8, a0: 196.9367, a1: 29.49701 },
+      { t: 'poly', w: 0.1, pts: [W_PTS[0], W_PTS[1]] },
+      { t: 'poly', w: 0.1, pts: [W_PTS[1], W_PTS[2]] },
+      { t: 'poly', w: 0.1, pts: [W_PTS[2], W_PTS[3]] },
+      { t: 'poly', w: 0.1, pts: [W_PTS[3], W_PTS[4]] }
+    ] },
+    sqx: { org: SQX, prims: [
+      { t: 'poly', w: 0, pts: [[0.6, -0.6], [-0.6, 0.6]] },
+      { t: 'poly', w: 0, pts: [[-0.6, -0.6], [0.6, 0.6]] },
+      { t: 'poly', w: 0, closed: true, pts: [[-0.6, -0.6], [0.6, -0.6], [0.6, 0.6], [-0.6, 0.6]] },
+      { t: 'poly', w: 0, pts: [[-0.6, -0.6], [-0.536221752, -0.691595373], [0.663778248, -0.691595373], [0.663778248, 0.513577741], [0.6, 0.6]] },
+      { t: 'hatch', paths: [[[0.663778248, 0.513577741, 0], [0.6, 0.6, 0], [0.6, -0.6, 0], [-0.6, -0.6, 0], [-0.536221752, -0.691595373, 0], [0.663778248, -0.691595373, 0]]], seed: [0.3296836, -0.6537501], pxsize: 0.00253326 }
+    ] },
+    cx: { org: SMALL, prims: [
+      { t: 'hatch', paths: [CRESCENT_SMALL], seed: [0.2489479, -0.6425246], pxsize: 0.00287234 },
+      { t: 'circle', cx: 0, cy: 0, r: 0.6 },
+      { t: 'arc', cx: 0.05174749, cy: -0.120637929, r: 0.6, a0: 196.9367, a1: 29.49701 },
+      { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
+      { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
+    ] },
+    slash: { org: SMALL, prims: [
+      { t: 'hatch', paths: [CRESCENT_SMALL], seed: [0.2489479, -0.6425246], pxsize: 0.00287234 },
+      { t: 'poly', w: 0, pts: [[0.431466337, 0.416937405], [-0.431466337, -0.416937405]] },
+      { t: 'circle', cx: 0, cy: 0, r: 0.6 },
+      { t: 'arc', cx: 0.05174749, cy: -0.120637929, r: 0.6, a0: 196.9367, a1: 29.49701 }
+    ] },
+    valve: { org: VALVE, prims: [
+      { t: 'poly', w: 0.05, pts: [[0, 0], [0, 1.065648619]] },
+      { t: 'hatch', paths: [[
+        [0.006073338, -0.095122852, 0], [0.683232275, -0.772281789, 0], [0.683232275, 0.427718211, 0],
+        [0.6, 0.344485937, 0], [0.6, -0.6, 0], [0, 0, 0], [-0.573789069, -0.573789069, 0], [-0.573789069, -0.674985258, 0]
+      ]], seed: [-0.1051364, -0.138836], pxsize: 0.00594975 },
+      { t: 'poly', w: 0, pts: [[0.683232275, -0.772281789], [0.683232275, 0.427718211]] },
+      { t: 'poly', w: 0, pts: [[0.6, -0.6], [0.6, 0.6]] },
+      { t: 'poly', w: 0, pts: [[-0.6, 0.6], [-0.6, -0.6]] },
+      { t: 'poly', w: 0, pts: [[-0.6, -0.6], [0.6, 0.6]] },
+      { t: 'poly', w: 0, pts: [[0.6, -0.6], [-0.6, 0.6]] },
+      { t: 'poly', w: 0, pts: [[0.683232275, -0.772281789], [0.006073338, -0.095122852]] },
+      { t: 'poly', w: 0, pts: [[-0.573789069, -0.674985258], [0.006073338, -0.095122852]] },
+      { t: 'poly', w: 0, pts: [[-0.573789069, -0.573789069], [-0.573789069, -0.674985258]] },
+      { t: 'poly', w: 0, pts: [[0.6, 0.344485937], [0.683232275, 0.427718211]] }
+    ] },
+    hatch: { org: BIG, prims: [
+      { t: 'hatchpat', pattern: 'ANSI32', scale: 0.016, angle: 0,
+        paths: [[[-0.8, 0.0, 1.0], [0.8, 0.0, 1.0]]],
+        seed: [-0.2663579, 0.0960788], pxsize: 0.02415639,
+        lines: [
+          { angle: 45.0, base: [-138.879636339, -411.728580705], offset: [-0.107763073, 0.107763073], dashes: [] },
+          { angle: 45.0, base: [-138.807794259, -411.728580705], offset: [-0.107763073, 0.107763073], dashes: [] }
+        ] },
+      { t: 'arc', cx: 0.068996653, cy: -0.160850573, r: 0.8, a0: 196.9367, a1: 29.49701 },
+      { t: 'circle', cx: 0, cy: 0, r: 0.8 },
+      { t: 'hatch', paths: [CRESCENT_BIG], seed: [0.3319305, -0.8566994], pxsize: 0.00287234 }
+    ] }
+  };
+
   function dxfBlockPrims(id) {
-    var ops = getOps(id, INK);
-    var S = 0.01; // 100 symbol units = 1.0 pt
+    var geo = DXF_GEO[id];
     var out = [];
-    function P(lx, ly) { return [(lx - 50) * S, -(ly - 50) * S]; }
-    for (var i = 0; i < ops.length; i++) {
-      var op = ops[i];
-      if (op.fill === SHADOW) continue;
-      if (op.op === 'circle') {
-        var c = P(op.cx, op.cy);
-        out.push({ t: 'circle', cx: c[0], cy: c[1], r: op.r * S });
-      } else if (op.op === 'line') {
-        var a = P(op.pts[0][0], op.pts[0][1]), b = P(op.pts[1][0], op.pts[1][1]);
-        out.push({ t: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
-      } else if (op.stroke) {
-        var pts = op.pts.map(function (p) { var q = P(p[0], p[1]); return [q[0], q[1]]; });
-        out.push({ t: 'poly', pts: pts, closed: !!op.close });
-      } else if (op.fill === INK) {
-        var sp = op.pts.map(function (p) { var q = P(p[0], p[1]); return [q[0], q[1]]; });
-        out.push({ t: 'solid', pts: sp });
+    if (!geo) {
+      // 대문: unchanged legacy translation from ops (solid inner squares + polylines)
+      var ops = getOps(id, INK);
+      var Sc = 0.01; // 100 symbol units = 1.0 pt
+      function Pg(lx, ly) { return [(lx - 50) * Sc, -(ly - 50) * Sc]; }
+      for (var i = 0; i < ops.length; i++) {
+        var op = ops[i];
+        if (op.fill === SHADOW) continue;
+        if (op.op === 'circle') {
+          var c = Pg(op.cx, op.cy);
+          out.push({ t: 'circle', cx: c[0], cy: c[1], r: op.r * Sc });
+        } else if (op.op === 'line') {
+          var a = Pg(op.pts[0][0], op.pts[0][1]), b = Pg(op.pts[1][0], op.pts[1][1]);
+          out.push({ t: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+        } else if (op.stroke) {
+          var pts = op.pts.map(function (p) { var q = Pg(p[0], p[1]); return [q[0], q[1]]; });
+          out.push({ t: 'poly', pts: pts, closed: !!op.close });
+        } else if (op.fill === INK) {
+          var sp = op.pts.map(function (p) { var q = Pg(p[0], p[1]); return [q[0], q[1]]; });
+          out.push({ t: 'solid', pts: sp });
+        }
+      }
+      return out;
+    }
+    var o = geo.org;
+    var tx = (o.ox - 50) * 0.01, ty = (50 - o.oy) * 0.01;
+    function D(x, y) { return [tx + x * S, ty + y * S]; }
+    for (var k = 0; k < geo.prims.length; k++) {
+      var pr = geo.prims[k];
+      if (pr.t === 'circle') {
+        var cc = D(pr.cx, pr.cy);
+        out.push({ t: 'circle', cx: cc[0], cy: cc[1], r: pr.r * S });
+      } else if (pr.t === 'arc') {
+        var ac = D(pr.cx, pr.cy);
+        out.push({ t: 'arc', cx: ac[0], cy: ac[1], r: pr.r * S, a0: pr.a0, a1: pr.a1 });
+      } else if (pr.t === 'poly') {
+        var pp = pr.pts.map(function (p) { return D(p[0], p[1]); });
+        out.push({ t: 'poly', pts: pp, closed: !!pr.closed, w: (pr.w || 0) * S });
+      } else if (pr.t === 'hatch') {
+        var paths = pr.paths.map(function (path) {
+          return path.map(function (v) { var q = D(v[0], v[1]); return [q[0], q[1], v[2]]; });
+        });
+        var sd = pr.seed ? D(pr.seed[0], pr.seed[1]) : [0, 0];
+        out.push({ t: 'hatch', paths: paths, seed: sd, pxsize: (pr.pxsize || 0.0025) * S });
+      } else if (pr.t === 'hatchpat') {
+        var hp = pr.paths.map(function (path) {
+          return path.map(function (v) { var q = D(v[0], v[1]); return [q[0], q[1], v[2]]; });
+        });
+        var lines = pr.lines.map(function (ln) {
+          var bb = D(ln.base[0], ln.base[1]);
+          return { angle: ln.angle, base: bb, offset: [ln.offset[0] * S, ln.offset[1] * S] };
+        });
+        var sd2 = pr.seed ? D(pr.seed[0], pr.seed[1]) : [0, 0];
+        out.push({ t: 'hatchpat', pattern: pr.pattern, scale: pr.scale * S, angle: pr.angle, paths: hp, lines: lines, seed: sd2, pxsize: (pr.pxsize || 0.02) * S });
       }
     }
     return out;
@@ -426,6 +582,7 @@
   global.PDFMarkSymbols = {
     INK: INK,
     SYMBOLS: SYMBOLS,
+    UNIT: U,
     get: get,
     getOps: getOps,
     svgFor: svgFor,
