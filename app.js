@@ -91,6 +91,9 @@
   var fileInput = $('#fileInput');
   var pageSelect = $('#pageSelect');
   var undoBtn = $('#undoBtn');
+  var redoBtn = $('#redoBtn');
+  var themeBtn = $('#themeBtn');
+  var themeBtnLabel = $('#themeBtnLabel');
   var saveBtn = $('#saveBtn');
   var emptyState = $('#emptyState');
   var symbolTray = $('#symbolTray');
@@ -150,8 +153,16 @@
   var wlTable = $('#wlTable');
   var wlChips = $('#wlChips');
   var wlAddColBtn = $('#wlAddColBtn');
+  var wlAddRowBtn = $('#wlAddRowBtn');
   var wlCsvBtn = $('#wlCsvBtn');
   var wlSettingsBtn = $('#wlSettingsBtn');
+  var wlCopyBar = $('#wlCopyBar');
+  var wlCopyText = $('#wlCopyText');
+  var wlCopyCancel = $('#wlCopyCancel');
+  var wlRowModal = $('#wlRowModal');
+  var wlRowNameInput = $('#wlRowNameInput');
+  var wlRowCancel = $('#wlRowCancel');
+  var wlRowOk = $('#wlRowOk');
   var wlModal = $('#wlModal');
   var wlModalTitle = $('#wlModalTitle');
   var wlModalBody = $('#wlModalBody');
@@ -163,8 +174,6 @@
   var wlSetSurveyDate = $('#wlSetSurveyDate');
   var wlSetArea = $('#wlSetArea');
   var wlSetDistrict = $('#wlSetDistrict');
-  var wlSetMapNo = $('#wlSetMapNo');
-  var wlSetRoadAddr = $('#wlSetRoadAddr');
   var wlSetCancel = $('#wlSetCancel');
   var wlSetOk = $('#wlSetOk');
   var pinLock = $('#pinLock');
@@ -212,6 +221,7 @@
 
   var annotations = [];
   var history = [];
+  var redoStack = [];
   var uidCounter = 0;
   var tool = 'numbering';
   var currentSymbol = 0;
@@ -238,6 +248,28 @@
   var suppressSingle = false;
 
   // ── 유틸 ───────────────────────────────────────────────────────────────
+  // v8: 테마 (기본 = 라이트, localStorage pdfMarkupTheme_v1)
+  var THEME_KEY = 'pdfMarkupTheme_v1';
+  function currentTheme() { return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'; }
+  function applyTheme(theme, persist) {
+    theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = theme;
+    if (themeBtnLabel) themeBtnLabel.textContent = theme === 'dark' ? '라이트' : '다크';
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#1b222c' : '#ffffff');
+    if (persist) { try { localStorage.setItem(THEME_KEY, theme); } catch (e) {} }
+    draw();
+  }
+  function initTheme() {
+    var saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
+    applyTheme(saved === 'dark' ? 'dark' : 'light', false);
+  }
+  themeBtn.addEventListener('click', function () {
+    applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    vibrate(8);
+  });
+
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
   function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
   function clonePts(pts) { return pts.map(function (p) { return [p[0], p[1]]; }); }
@@ -393,6 +425,171 @@
   // ── 고속 벡터 렌더러 연동 (v6.3) ────────────────────────────────────────
   function vectorReady() {
     return !!(vecPage && vecPage.page === pageNum && vecPage.pageW === pageW && vecPage.pageH === pageH);
+  }
+  // v8: 범용 도곽박스(닫힌 축정렬 사각형) + 박스 안 글자 라벨 자동 감지
+  //  vector.js 지원 여부와 무관하게 PDF.js operatorList + textContent 로 읽는다.
+  var sheetBoxes = [];
+  var sheetScanToken = 0;
+  var sheetScanDone = false;
+  function startSheetBoxScan(page, n, pW, pH) {
+    var token = ++sheetScanToken;
+    sheetScanDone = false;
+    sheetBoxes = [];
+    if (!page || !pW || !pH) { sheetScanDone = true; return; }
+    var p1;
+    try { p1 = page.getOperatorList(); } catch (e) { sheetScanDone = true; return; }
+    var p2;
+    try { p2 = page.getTextContent ? page.getTextContent({ disableNormalization: true }) : Promise.resolve({ items: [] }); } catch (e) { p2 = Promise.resolve({ items: [] }); }
+    p2 = p2 && p2.then ? p2.catch(function () { return { items: [] }; }) : Promise.resolve({ items: [] });
+    Promise.all([p1, p2]).then(function (res) {
+      if (token !== sheetScanToken || pageNum !== n) return;
+      try { sheetBoxes = detectSheetBoxesGeneric(res[0], res[1], pW, pH); } catch (e) { sheetBoxes = []; }
+      sheetScanDone = true;
+    }, function () {
+      if (token !== sheetScanToken || pageNum !== n) return;
+      sheetBoxes = [];
+      sheetScanDone = true;
+    });
+  }
+  function detectSheetBoxesGeneric(ol, tc, pageW, pageH) {
+    var out = [];
+    var OPS = pdfjsLib.OPS;
+    if (!ol || !ol.fnArray) return out;
+    var fn = ol.fnArray, args = ol.argsArray;
+    var ctm = [1, 0, 0, 1, 0, 0], stack = [];
+    function mmul(m, n2) {
+      return [m[0] * n2[0] + m[2] * n2[1], m[1] * n2[0] + m[3] * n2[1],
+              m[0] * n2[2] + m[2] * n2[3], m[1] * n2[2] + m[3] * n2[3],
+              m[0] * n2[4] + m[2] * n2[5] + m[4], m[1] * n2[4] + m[3] * n2[5] + m[5]];
+    }
+    function P(x, y) { return [ctm[0] * x + ctm[2] * y + ctm[4], pageH - (ctm[1] * x + ctm[3] * y + ctm[5])]; }
+    var minW = pageW * 0.03, minH = pageH * 0.03, maxW = pageW * 0.97, maxH = pageH * 0.97;
+    var subpaths = [], cur = null;
+    function resetPath() { subpaths = []; cur = null; }
+    function addMove(x, y) { cur = { pts: [P(x, y)], closed: false, curve: false }; subpaths.push(cur); }
+    function addLine(x, y) { if (!cur) addMove(x, y); else cur.pts.push(P(x, y)); }
+    function addCurve() { if (cur) cur.curve = true; }
+    function addRect(x, y, w, h) {
+      if (w < 0) { x += w; w = -w; }
+      if (h < 0) { y += h; h = -h; }
+      subpaths.push({ pts: [P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)], closed: true, curve: false });
+    }
+    function closeCur() { if (cur) cur.closed = true; }
+    var oSave = OPS.save, oRestore = OPS.restore, oTransform = OPS.transform, oCP = OPS.constructPath,
+        oStroke = OPS.stroke, oCloseStroke = OPS.closeStroke, oFill = OPS.fill, oEOF = OPS.eoFill,
+        oFS = OPS.fillStroke, oEOFS = OPS.eoFillStroke, oCFS = OPS.closeFillStroke, oCEFS = OPS.closeEOFillStroke,
+        oEnd = OPS.endPath,
+        oMove = OPS.moveTo, oLine = OPS.lineTo, oRect = OPS.rectangle, oClose = OPS.closePath,
+        oCurve = OPS.curveTo, oCurve2 = OPS.curveTo2, oCurve3 = OPS.curveTo3;
+    function evalPath() {
+      for (var si = 0; si < subpaths.length; si++) {
+        var sp = subpaths[si];
+        if (sp.curve || sp.pts.length < 4) continue;
+        var pfirst = sp.pts[0], plast = sp.pts[sp.pts.length - 1];
+        var b0 = Infinity, b1 = Infinity, b2 = -Infinity, b3 = -Infinity;
+        for (var ii = 0; ii < sp.pts.length; ii++) {
+          var q = sp.pts[ii];
+          if (q[0] < b0) b0 = q[0]; if (q[0] > b2) b2 = q[0];
+          if (q[1] < b1) b1 = q[1]; if (q[1] > b3) b3 = q[1];
+        }
+        var closedOk = sp.closed || Math.hypot(pfirst[0] - plast[0], pfirst[1] - plast[1]) <= Math.max(0.5, Math.min(b2 - b0, b3 - b1) * 0.01);
+        if (!closedOk) continue;
+        var ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
+        for (var i = 0; i < sp.pts.length; i++) {
+          var p = sp.pts[i];
+          if (p[0] < ax0) ax0 = p[0]; if (p[0] > ax1) ax1 = p[0];
+          if (p[1] < ay0) ay0 = p[1]; if (p[1] > ay1) ay1 = p[1];
+        }
+        var w = ax1 - ax0, h = ay1 - ay0;
+        if (!(w >= minW && h >= minH)) continue;
+        if (w > maxW || h > maxH) continue;
+        if (w / h < 0.2 || w / h > 5) continue;
+        var eps = Math.max(0.05, Math.min(w, h) * 0.002);
+        var c0 = false, c1 = false, c2 = false, c3 = false, bad = false;
+        for (i = 0; i < sp.pts.length; i++) {
+          var px = sp.pts[i][0], py = sp.pts[i][1];
+          var nL = Math.abs(px - ax0) <= eps, nR = Math.abs(px - ax1) <= eps,
+              nT = Math.abs(py - ay0) <= eps, nB = Math.abs(py - ay1) <= eps;
+          var onV = (nL || nR) && py >= ay0 - eps && py <= ay1 + eps;
+          var onH = (nT || nB) && px >= ax0 - eps && px <= ax1 + eps;
+          if (!onV && !onH) { bad = true; break; }
+          if (nL && nT) c0 = true; if (nR && nT) c1 = true; if (nR && nB) c2 = true; if (nL && nB) c3 = true;
+        }
+        if (bad || !(c0 && c1 && c2 && c3)) continue;
+        out.push({ x0: ax0, y0: ay0, x1: ax1, y1: ay1, label: '' });
+      }
+    }
+    for (var k = 0; k < fn.length; k++) {
+      var code = fn[k], a = args[k];
+      if (code === oSave) { stack.push(ctm.slice()); }
+      else if (code === oRestore) { var s = stack.pop(); if (s) ctm = s; }
+      else if (code === oTransform) { ctm = mmul(ctm, a); }
+      else if (code === oCP) {
+        var pops = a && a[0], pc = a && a[1], n = 0;
+        if (!pops || !pc) continue;
+        for (var i2 = 0; i2 < pops.length; i2++) {
+          var op = pops[i2];
+          if (op === oMove) { addMove(pc[n], pc[n + 1]); n += 2; }
+          else if (op === oLine) { addLine(pc[n], pc[n + 1]); n += 2; }
+          else if (op === oRect) { addRect(pc[n], pc[n + 1], pc[n + 2], pc[n + 3]); n += 4; }
+          else if (op === oCurve) { addCurve(); n += 6; }
+          else if (op === oCurve2) { addCurve(); n += 4; }
+          else if (op === oCurve3) { addCurve(); n += 4; }
+          else if (op === oClose) { closeCur(); }
+        }
+      }
+      else if (code === oMove) addMove(a[0], a[1]);
+      else if (code === oLine) addLine(a[0], a[1]);
+      else if (code === oRect) addRect(a[0], a[1], a[2], a[3]);
+      else if (code === oCurve || code === oCurve2 || code === oCurve3) addCurve();
+      else if (code === oClose) closeCur();
+      else if (code === oStroke || code === oCloseStroke || code === oFill || code === oEOF ||
+               code === oFS || code === oEOFS || code === oCFS || code === oCEFS) { evalPath(); resetPath(); }
+      else if (code === oEnd) resetPath();
+    }
+    // 박스 안 글자 라벨 추출 (박스 높이 대비 충분히 큰 읽을 수 있는 글자를 우선)
+    var items = (tc && tc.items) || [];
+    var texts = [];
+    for (var ti = 0; ti < items.length; ti++) {
+      var it = items[ti];
+      if (!it || typeof it.str !== 'string') continue;
+      var str = it.str.replace(/\s+/g, ' ').trim();
+      if (!str) continue;
+      var tr = it.transform || [1, 0, 0, 1, 0, 0];
+      var th = Math.abs(tr[3]) || it.height || 0;
+      if (!th) continue;
+      var tw = Math.abs(it.width || 0) || (str.length * th * 0.6);
+      var bx0 = tr[4], bx1 = tr[4] + tw;
+      var byBase = pageH - tr[5];
+      texts.push({ text: str, x0: bx0, y0: byBase - th * 0.85, x1: bx1, y1: byBase + th * 0.25, h: th });
+    }
+    for (var bi = 0; bi < out.length; bi++) {
+      var bx = out[bi];
+      var bh = bx.y1 - bx.y0;
+      var minHgt = Math.max(6, bh * 0.04);
+      var best = null, bestScore = -Infinity;
+      for (var tj = 0; tj < texts.length; tj++) {
+        var t = texts[tj];
+        var cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
+        if (cx < bx.x0 || cx > bx.x1 || cy < bx.y0 || cy > bx.y1) continue;
+        if (t.text.length > 24) continue;
+        if (!/[A-Za-z0-9\uAC00-\uD7A3]/.test(t.text)) continue;
+        if (/^[0-9]+$/.test(t.text)) continue;
+        if (t.h < minHgt) continue;
+        var dcorner = Math.hypot(cx - bx.x0, cy - bx.y0);
+        var score = t.h * 1000 - dcorner;
+        if (score > bestScore) { bestScore = score; best = t.text; }
+      }
+      if (best) bx.label = best;
+    }
+    return out;
+  }
+  function sheetLabelAt(x, y) {
+    for (var i = 0; i < sheetBoxes.length; i++) {
+      var b = sheetBoxes[i];
+      if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b.label || '';
+    }
+    return '';
   }
   function resetVector() {
     vecToken++;
@@ -643,7 +840,7 @@
     var ctx = ctx2d;
     lastDrawSource = 'none';
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#3d434c';
+    ctx.fillStyle = currentTheme() === 'dark' ? '#3d434c' : '#e5e7eb';
     ctx.fillRect(0, 0, pw, ph);
 
     if (pageW > 0) {
@@ -1022,7 +1219,7 @@
     pdfBytes = bytes;
     pdfName = name || 'drawing.pdf';
     pdfSize = size || bytes.length;
-    annotations = []; history = []; draftPoly = null; activeDraw = null; single = null; gesture = null; rotating = null;
+    annotations = []; history = []; redoStack = []; draftPoly = null; activeDraw = null; single = null; gesture = null; rotating = null;
     vertexEdit = null; cancelLongPress();
     numbering = { base: null, lastPlaced: null };
     lastStampedSymbolId = null; pendingDup = null;
@@ -1063,6 +1260,7 @@
       pageProxy = p;
       var vp = p.getViewport({ scale: 1 });
       pageW = vp.width; pageH = vp.height;
+      startSheetBoxScan(p, n, pageW, pageH);
       var prevScale = view.scale, prevTx = view.tx, prevTy = view.ty;
       if (!fitted) fitView();
       else {
@@ -1168,25 +1366,42 @@
     } catch (e) {}
   }
 
-  // ── 히스토리 / 되돌리기 ────────────────────────────────────────────────
+  // ── 히스토리 / 되돌리기 / 다시 실행 (v8) ──────────────────────────────
   function pushHistory() {
     history.push(JSON.stringify(annotations));
     if (history.length > 80) history.shift();
+    redoStack = [];
     updateUndoBtn();
   }
-  function updateUndoBtn() { undoBtn.disabled = history.length === 0; }
+  function updateUndoBtn() { undoBtn.disabled = history.length === 0; redoBtn.disabled = redoStack.length === 0; }
   function undo() {
     if (!history.length) return;
+    redoStack.push(JSON.stringify(annotations));
+    if (redoStack.length > 80) redoStack.shift();
     annotations = JSON.parse(history.pop());
     normalizeAnnotations();
     activeDraw = null; single = null;
     if (rotating && !findAnnByUid(rotating.uid)) { rotating = null; updateRotateHint(); }
     if (vertexEdit && !findAnnByUid(vertexEdit.uid)) { vertexEdit = null; updateVertexBar(); }
     updateNumberBadge();
-    commit(false);
+    commit();
     toast('되돌렸어요');
   }
+  function redo() {
+    if (!redoStack.length) return;
+    history.push(JSON.stringify(annotations));
+    if (history.length > 80) history.shift();
+    annotations = JSON.parse(redoStack.pop());
+    normalizeAnnotations();
+    activeDraw = null; single = null;
+    if (rotating && !findAnnByUid(rotating.uid)) { rotating = null; updateRotateHint(); }
+    if (vertexEdit && !findAnnByUid(vertexEdit.uid)) { vertexEdit = null; updateVertexBar(); }
+    updateNumberBadge();
+    commit();
+    toast('다시 실행했어요');
+  }
   undoBtn.addEventListener('click', undo);
+  redoBtn.addEventListener('click', redo);
 
   function commit(save) {
     updateNumberBadge();
@@ -1371,9 +1586,10 @@
     var n = (startNum && startNum >= 1) ? startNum : 1;
     var p = activeNumPrefix(cfg);
     if (!p) {
-      var plain = [];
-      for (var pi = 0; pi < 4; pi++) plain.push(formatNumber(n + pi, cfg));
-      return '미리보기: ' + plain.join(', ') + ' ...';
+      // v8: 머리말이 비어 있으면 HT 예시로 어떻게 보이는지 안내
+      var ex = String((cfg && cfg.prefix) || '').trim() || 'HT';
+      if (numPadDigits(cfg) === 4) return '미리보기 예: ' + ex + '-0001, ' + ex + '-0002 ... ' + ex + '-1000';
+      return '미리보기 예: ' + ex + '-001, ' + ex + '-002 ... ' + ex + '-100 (천단위 ' + ex + '-0001 ...)';
     }
     var pad = numPadDigits(cfg);
     var head = [formatNumber(n, cfg), formatNumber(n + 1, cfg)];
@@ -1498,10 +1714,13 @@
     if (n == null) return;
     var text = formatNumber(n);
     pushHistory();
-    annotations.push({
+    var sheetLabel = sheetLabelAt(p.x, p.y);
+    var ann = {
       type: 'number', uid: uid(), page: pageNum, x: p.x, y: p.y,
       text: text, num: n, size: NUMBER_STYLE.size, color: NUMBER_STYLE.color
-    });
+    };
+    if (sheetLabel) ann.sheetLabel = sheetLabel;   // v8: 도곽박스 라벨 → 작업일보 도엽번호 자동
+    annotations.push(ann);
     numbering.lastPlaced = text;
     updateNumberBadge();
     commit();
@@ -1537,6 +1756,7 @@
   }
   function closeTopModal() {
     if (!dupSymbolModal.hidden) { closeDupModal(false); return true; }
+    if (!wlRowModal.hidden) { markModalClosed(wlRowModal); return true; }
     if (!wlModal.hidden) { closeWlModal(); return true; }
     if (!wlSettingsModal.hidden) { markModalClosed(wlSettingsModal); return true; }
     if (!textModal.hidden) { closeTextModal(); return true; }
@@ -2721,50 +2941,57 @@
     }
   }
 
-  // ── 작업일보 (v7) — 전체 화면 엑셀형 입력표 (A~E 고정 + F열부터 한 집씩) ──
+  // ── 작업일보 (v8) — 전체 화면 엑셀형 입력표 ─────────────────────────────
+  //  · 고정 설정 4개(조사자/조사일자/처리구역/처리분구)는 설정 모달 + CSV, 표에는 표시 안 함
+  //  · 표 행: 일련번호·도엽번호·동/리·지번·도로명 주소·조사일자·상호/세대주·1~14·(+행 추가)·받이 3종
+  //  · 선택값 앞 번호(1. 등) 제거 저장/표시/CSV · 완료 열 색 + 같은 행 탭 복사(0.5초 꾹 = 편집)
   var WL_STORAGE_KEY = 'pdfmark:worklog:v1';
   var WL_MIN_COLS = 5;
   var WL_RECV_MATS = ['콘크리트', 'PE', 'PVC', '주철', '벽돌', '기타'];
   var WL_RECV_STATES = ['양호', '보통', '불량'];
   var WL_ROWS = [
-    { key: 'serial', label: '일련번호', hint: '자동 (넘버링 연동)', type: 'text' },
-    { key: 'area', label: '처리구역', hint: '고정값 자동', type: 'text', hd: 'area' },
-    { key: 'district', label: '처리분구', hint: '고정값 자동', type: 'text', hd: 'district' },
-    { key: 'mapNo', label: '도엽번호', hint: '고정값 자동', type: 'text', hd: 'mapNo' },
-    { key: 'roadAddr', label: '도로명 주소', hint: '고정값 자동', type: 'text', hd: 'roadAddr' },
-    { key: 'inspector', label: '조사자', hint: '기본 HT', type: 'text', hd: 'inspector' },
-    { key: 'surveyDate', label: '조사일자', hint: '오늘 날짜 자동', type: 'text', hd: 'surveyDate' },
-    { key: 'dongri', label: '동/리', hint: '직접입력', type: 'text' },
-    { key: 'jibun', label: '지번', hint: '직접입력', type: 'text' },
-    { key: 'owner', label: '상호/세대주', hint: '직접입력', type: 'text' },
-    { key: 'building', label: '1.건물', hint: '한옥/양옥/상가/공동주택/빌딩/조립식/공공시설/공장/기타', type: 'choice', options: ['1.한옥', '2.양옥', '3.상가', '4.공동주택', '6.빌딩', '7.조립식', '8.공공시설', '9.공장', '기타(내용)'], other: true },
-    { key: 'residence', label: '2.주거현황', hint: '세대 / 상주인구', type: 'special', kind: 'residence' },
-    { key: 'toilet', label: '3.화장실', hint: '수세/수거/병용/수세(직)/병용(직)/이동식', type: 'choice', options: ['1.수세', '2.수거', '3.병용', '4.수세(직)', '5.병용(직)', '6.이동식'] },
-    { key: 'septic', label: '4.정화조', hint: '( )개 · 단독/공동/공용/직투입', type: 'special', kind: 'septic', options: ['1.단독', '2.공동', '3.공용', '4.직투입'] },
-    { key: 'indoor', label: '5.옥내', hint: '콘크/흙/잔디/블록/벽돌/돌/자갈/ASP/대리석 (다중)', type: 'multi', options: ['1.콘크', '2.흙', '3.잔디', '4.블록', '5.벽돌', '6.돌', '7.자갈', '8.ASP', '9.대리석'] },
-    { key: 'paving', label: '6.포장종류', hint: "ASP/CON'C/비포장/블록/기타", type: 'choice', options: ['1.ASP', "2.CON'C", '3.비포장', '4.블록', '기타(내용)'], other: true },
-    { key: 'roadWidth', label: '7.인접도로폭', hint: '( )m · 양호/보통/불량', type: 'special', kind: 'roadWidth', options: ['1.양호', '2.보통', '3.불량'] },
-    { key: 'indoorDrain', label: '8.옥내배수', hint: '분류/합류/기타', type: 'choice', options: ['1.분류', '2.합류', '기타(내용)'], other: true },
-    { key: 'pipeKind', label: '9.관거기능상종류', hint: '합류/오수/우수', type: 'choice', options: ['1.합류', '2.오수', '3.우수'] },
-    { key: 'gate', label: '10.대문', hint: '유/무', type: 'choice', options: ['유', '무'] },
+    { key: 'serial', label: '일련번호', hint: '자동입력(넘버링 연동)', type: 'text' },
+    { key: 'mapNo', label: '도엽번호', hint: '자동입력', type: 'text', hd: 'mapNo' },
+    { key: 'dongri', label: '동/리', type: 'text' },
+    { key: 'jibun', label: '지번', type: 'text' },
+    { key: 'roadAddr', label: '도로명 주소', type: 'text', hd: 'roadAddr' },
+    { key: 'surveyDate', label: '조사일자', type: 'text', hd: 'surveyDate', isDate: true },
+    { key: 'owner', label: '상호/세대주', type: 'text' },
+    { key: 'building', label: '1.건물', type: 'choice', options: ['1.한옥', '2.양옥', '3.상가', '4.공동주택', '6.빌딩', '7.조립식', '8.공공시설', '9.공장', '기타(내용)'], other: true },
+    { key: 'residence', label: '2.주거현황', type: 'special', kind: 'residence' },
+    { key: 'toilet', label: '3.화장실', hint: '다중선택 가능', type: 'multi', options: ['1.수세', '2.수거', '3.병용', '4.수세(직)', '5.병용(직)', '6.이동식'] },
+    { key: 'septic', label: '4.정화조', type: 'special', kind: 'septic', options: ['1.단독', '2.공동', '3.공용', '4.직투입'] },
+    { key: 'indoor', label: '5.옥내', hint: '다중선택 가능', type: 'multi', options: ['1.콘크', '2.흙', '3.잔디', '4.블록', '5.벽돌', '6.돌', '7.자갈', '8.ASP', '9.대리석'] },
+    { key: 'paving', label: '6.포장종류', type: 'choice', options: ['1.ASP', "2.CON'C", '3.비포장', '4.블록', '기타(내용)'], other: true },
+    { key: 'roadWidth', label: '7.인접도로폭', type: 'special', kind: 'roadWidth', options: ['1.양호', '2.보통', '3.불량'] },
+    { key: 'indoorDrain', label: '8.옥내배수', type: 'choice', options: ['1.분류', '2.합류', '기타(내용)'], other: true },
+    { key: 'pipeKind', label: '9.배수방식', csvLabel: '9.관거기능상종류', type: 'choice', options: ['1.합류', '2.오수', '3.우수'] },
+    { key: 'gate', label: '10.대문', type: 'choice', options: ['유', '무'] },
     { key: 'yardTap', label: '11.마당수도', hint: '유/무 (유 → 처마 자동)', type: 'choice', options: ['1.유', '2.무'], autoNext: 'eaves' },
-    { key: 'eaves', label: '12.처마(차양막)설치', hint: '유/무', type: 'choice', options: ['1.유', '2.무'] },
-    { key: 'notes', label: '13.비고', hint: '지하배수펌프/자체처리시설/옥내정화조/저지대/오수받이/공가/폐가/철거', type: 'multi', options: ['1.지하배수펌프', '2.자체처리시설', '3.옥내정화조', '4.저지대-(M)', '5.오수받이(원형)', '6.오수받이(사각)', '7.공가', '8.폐가', '9.철거'] },
-    { key: 'special', label: '14.특이사항', hint: '직접입력', type: 'text' },
-    { key: 'oseu', label: '오수받이', hint: '재질(상태)', type: 'recv' },
-    { key: 'jipseu', label: '집수받이', hint: '재질(상태)', type: 'recv' },
-    { key: 'usu', label: '우수받이', hint: '재질(상태)', type: 'recv' }
+    { key: 'eaves', label: '12.처마설치', csvLabel: '12.처마(차양막)설치', type: 'choice', options: ['1.유', '2.무'] },
+    { key: 'notes', label: '13.비고', hint: '다중선택 가능', type: 'multi', options: ['1.지하배수펌프', '2.자체처리시설', '3.옥내정화조', '4.저지대-(M)', '5.오수받이(원형)', '6.오수받이(사각)', '7.공가', '8.폐가', '9.철거'] },
+    { key: 'special', label: '14.특이사항', type: 'text' },
+    { key: 'oseu', label: '오수받이', type: 'recv' },
+    { key: 'jipseu', label: '집수받이', type: 'recv' },
+    { key: 'usu', label: '우수받이', type: 'recv' }
   ];
   var WL_ROW_MAP = {};
   WL_ROWS.forEach(function (r) { WL_ROW_MAP[r.key] = r; });
   var wl = null;
+  var wlLastSurveyDate = '';
   var wlModalState = null;
   var wlModalCommit = null;
   var wlModalClearFn = null;
+  // v8: 같은 행 탭 복사 / 0.5초 꾹 편집
+  var wlCopy = null;
+  var wlPress = null;
+  var wlSuppressClickUntil = 0;
+  var wlEditingDone = null;
 
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
+  function wlStripNum(s) { return String(s == null ? '' : s).replace(/^\d+\.\s*/, ''); }
   function wlToday() {
     var d = new Date();
     function p2(n) { return (n < 10 ? '0' : '') + n; }
@@ -2775,16 +3002,33 @@
   }
   function wlNewCol() {
     return {
-      serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '', surveyDate: '',
-      dongri: '', jibun: '', owner: '', building: '', residence: '', toilet: '',
+      serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '',
+      surveyDate: wlLastSurveyDate || wlToday(),
+      dongri: '', jibun: '', owner: '', building: '', residence: '', toilet: [],
       septicCount: '', septic: '', indoor: [], paving: '', roadWidth: '', roadCond: '',
       indoorDrain: '', pipeKind: '', gate: '', yardTap: '', eaves: '', notes: [],
       special: '', oseu: '', jipseu: '', usu: ''
     };
   }
+  function wlNormalizeCol(c) {
+    WL_ROWS.forEach(function (row) {
+      if (row.type === 'multi') {
+        if (!Array.isArray(c[row.key])) c[row.key] = (c[row.key] ? [String(c[row.key])] : []);
+        c[row.key] = c[row.key].map(wlStripNum).filter(function (x) { return x !== ''; });
+      } else if (row.type === 'choice') {
+        if (typeof c[row.key] === 'string') c[row.key] = wlStripNum(c[row.key]);
+      } else if (row.type === 'special' && row.kind === 'septic') {
+        if (typeof c.septic === 'string') c.septic = wlStripNum(c.septic);
+      } else if (row.type === 'special' && row.kind === 'roadWidth') {
+        if (typeof c.roadCond === 'string') c.roadCond = wlStripNum(c.roadCond);
+      }
+    });
+  }
   function loadWorklog() {
     var header = wlDefaultHeader();
     var cols = [];
+    var customRows = [];
+    var loadedLastDate = '';
     try {
       var raw = localStorage.getItem(WL_STORAGE_KEY);
       if (raw) {
@@ -2794,27 +3038,50 @@
             if (typeof data.header[k] === 'string') header[k] = data.header[k];
           });
         }
+        if (data && typeof data.lastSurveyDate === 'string' && data.lastSurveyDate) loadedLastDate = data.lastSurveyDate;
+        if (data && Array.isArray(data.customRows)) {
+          customRows = data.customRows.filter(function (r) { return r && r.name; }).map(function (r, i) {
+            return { key: String(r.key || ('c' + (i + 1))), name: String(r.name) };
+          });
+        }
         if (data && Array.isArray(data.cols)) {
           for (var i = 0; i < data.cols.length; i++) {
             var c = wlNewCol();
             var src = data.cols[i] || {};
             Object.keys(c).forEach(function (k) {
               if (src[k] === undefined || src[k] === null) return;
-              if (Array.isArray(c[k])) c[k] = Array.isArray(src[k]) ? src[k].map(String) : [];
+              if (Array.isArray(c[k])) c[k] = Array.isArray(src[k]) ? src[k].map(String) : (String(src[k]).trim() ? [String(src[k])] : []);
               else if (k === 'oseu' || k === 'jipseu' || k === 'usu') c[k] = (typeof src[k] === 'object' || typeof src[k] === 'string') ? src[k] : '';
               else c[k] = String(src[k]);
+            });
+            Object.keys(src).forEach(function (k) {
+              if (k in c) return;
+              var v = src[k];
+              if (Array.isArray(v)) c[k] = v.map(String);
+              else if (v && typeof v === 'object') c[k] = JSON.parse(JSON.stringify(v));
+              else if (v != null) c[k] = String(v);
             });
             cols.push(c);
           }
         }
       }
     } catch (e) {}
+    wlLastSurveyDate = loadedLastDate || header.surveyDate || wlToday();
     if (!cols.length) { for (var j = 0; j < WL_MIN_COLS; j++) cols.push(wlNewCol()); }
-    wl = { header: header, cols: cols };
+    cols.forEach(function (c) {
+      if (!c.surveyDate) c.surveyDate = wlLastSurveyDate || header.surveyDate || wlToday();
+      wlNormalizeCol(c);
+    });
+    wl = { header: header, cols: cols, customRows: customRows };
   }
   function saveWorklog() {
     if (!wl) return;
-    try { localStorage.setItem(WL_STORAGE_KEY, JSON.stringify({ v: 1, header: wl.header, cols: wl.cols })); } catch (e) {}
+    try {
+      localStorage.setItem(WL_STORAGE_KEY, JSON.stringify({
+        v: 2, header: wl.header, cols: wl.cols,
+        customRows: wl.customRows || [], lastSurveyDate: wlLastSurveyDate || ''
+      }));
+    } catch (e) {}
   }
   function wlColLetter(i) {
     var s = ''; var n = i;
@@ -2824,6 +3091,20 @@
   function wlAutoSerial(ci) {
     var base = numbering.base != null ? numbering.base : 1;
     return formatNumber(base + ci);
+  }
+  function wlAllRows() {
+    var rows = [];
+    var custom = (wl && wl.customRows) || [];
+    for (var i = 0; i < WL_ROWS.length; i++) {
+      var r = WL_ROWS[i];
+      if (r.key === 'oseu') {
+        for (var k = 0; k < custom.length; k++) {
+          rows.push({ key: 'row_' + custom[k].key, label: (15 + k) + '. ' + custom[k].name, type: 'text', custom: true });
+        }
+      }
+      rows.push(r);
+    }
+    return rows;
   }
   function wlTextPlaceholder(row, ci) {
     if (row.key === 'serial') return wlAutoSerial(ci);
@@ -2837,17 +3118,19 @@
   }
   function wlDisplayValue(row, col, ci) {
     if (row.type === 'text') return col[row.key] || '';
-    if (row.type === 'multi') return (col[row.key] || []).join(', ');
+    if (row.type === 'multi') return (col[row.key] || []).map(wlStripNum).join(', ');
     if (row.type === 'recv') return wlRecvText(col[row.key]);
+    if (row.type === 'choice') return wlStripNum(col[row.key] || '');
     if (row.type === 'special') {
-      if (row.kind === 'septic') return [col.septicCount ? (col.septicCount + '개') : '', col.septic || ''].filter(Boolean).join(' · ');
-      if (row.kind === 'roadWidth') return [col.roadWidth ? (col.roadWidth + 'm') : '', col.roadCond || ''].filter(Boolean).join(' · ');
+      if (row.kind === 'septic') return [col.septicCount ? (col.septicCount + '개') : '', wlStripNum(col.septic || '')].filter(Boolean).join(' · ');
+      if (row.kind === 'roadWidth') return [col.roadWidth ? (col.roadWidth + 'm') : '', wlStripNum(col.roadCond || '')].filter(Boolean).join(' · ');
       return col[row.key] || '';
     }
     return col[row.key] || '';
   }
   function wlCsvValue(row, col, ci) {
     if (row.type === 'text') {
+      if (row.key === 'serial') return col.serial || wlAutoSerial(ci);
       var v = col[row.key];
       return (v != null && v !== '') ? v : wlTextPlaceholder(row, ci);
     }
@@ -2855,45 +3138,88 @@
   }
   function renderWorklogChips() {
     if (!wl) return;
-    var defs = [['조사자', 'inspector'], ['처리구역', 'area'], ['처리분구', 'district'], ['도엽번호', 'mapNo'], ['도로명 주소', 'roadAddr'], ['조사일자', 'surveyDate']];
+    var defs = [['조사자', 'inspector'], ['조사일자', 'surveyDate'], ['처리구역', 'area'], ['처리분구', 'district']];
     wlChips.innerHTML = '';
     defs.forEach(function (d) {
       var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-chip';
-      b.innerHTML = '<b>' + escHtml(d[0]) + '</b><span>' + escHtml(wl.header[d[1]] || '—') + '</span>';
+      var val = wl.header[d[1]] || '';
+      if (d[1] === 'surveyDate' && wlLastSurveyDate) val = wlLastSurveyDate;
+      b.innerHTML = '<b>' + escHtml(d[0]) + '</b><span>' + escHtml(val || '—') + '</span>';
       b.addEventListener('click', openWorklogSettings);
       wlChips.appendChild(b);
+    });
+  }
+  // v8: 완료 열 / 현재 열 판정 (마지막으로 찍은 넘버링 기준)
+  function wlSerialNum(s) {
+    var m = String(s || '').match(/(\d+)\s*$/);
+    return m ? parseInt(m[1], 10) : null;
+  }
+  function wlSerialPrefix(s) {
+    return String(s || '').replace(/\d+\s*$/, '').trim();
+  }
+  function wlColStatus(ci, col) {
+    var lp = numbering.lastPlaced;
+    if (lp == null || lp === '') return '';
+    var s = col.serial || wlAutoSerial(ci);
+    if (!s) return '';
+    if (s === lp) return 'current';
+    var an = wlSerialNum(s), ln = wlSerialNum(lp);
+    if (an != null && ln != null && an < ln && wlSerialPrefix(s) === wlSerialPrefix(lp)) return 'done';
+    return '';
+  }
+  function refreshStatusClasses() {
+    if (!wl || !wlTable) return;
+    wl.cols.forEach(function (col, ci) {
+      var st = wlColStatus(ci, col);
+      var tds = wlTable.querySelectorAll('.wl-td[data-col="' + ci + '"]');
+      Array.prototype.forEach.call(tds, function (td) {
+        td.classList.toggle('wl-done', st === 'done');
+        td.classList.toggle('wl-current', st === 'current');
+        var inp = td.querySelector('input.wl-input');
+        if (inp && td.dataset.key !== 'serial') {
+          var editingThis = wlEditingDone && wlEditingDone.ci === ci && wlEditingDone.key === td.dataset.key;
+          inp.readOnly = (st === 'done') && !editingThis;
+        }
+      });
     });
   }
   function renderWorklog() {
     if (!wl) loadWorklog();
     var prevLeft = wlScroll.scrollLeft, prevTop = wlScroll.scrollTop;
     wlTable.innerHTML = '';
-    var thead = document.createElement('thead');
-    var hr = document.createElement('tr');
-    var corner = document.createElement('th'); corner.className = 'wl-corner'; corner.textContent = 'A~E';
-    hr.appendChild(corner);
-    wl.cols.forEach(function (col, ci) {
-      var th = document.createElement('th'); th.className = 'wl-colhead'; th.textContent = wlColLetter(5 + ci);
-      hr.appendChild(th);
-    });
-    thead.appendChild(hr); wlTable.appendChild(thead);
     var tbody = document.createElement('tbody');
-    WL_ROWS.forEach(function (row) {
+    var rows = wlAllRows();
+    var statuses = wl.cols.map(function (col, ci) { return wlColStatus(ci, col); });
+    rows.forEach(function (row) {
       var tr = document.createElement('tr');
+      tr.dataset.key = row.key;
       var lth = document.createElement('th'); lth.className = 'wl-rowlabel';
       var a = document.createElement('span'); a.className = 'wl-rl'; a.textContent = row.label; lth.appendChild(a);
       if (row.hint) { var h = document.createElement('span'); h.className = 'wl-rh'; h.textContent = row.hint; lth.appendChild(h); }
       tr.appendChild(lth);
       wl.cols.forEach(function (col, ci) {
         var td = document.createElement('td'); td.className = 'wl-td'; td.dataset.col = String(ci); td.dataset.key = row.key;
+        if (statuses[ci] === 'done') td.classList.add('wl-done');
+        else if (statuses[ci] === 'current') td.classList.add('wl-current');
+        if (wlCopy && wlCopy.ci === ci && wlCopy.key === row.key) td.classList.add('wl-copy-src');
         if (row.type === 'text') {
           td.classList.add('wl-td-text');
           var inp = document.createElement('input');
           inp.type = 'text'; inp.className = 'wl-input'; inp.autocomplete = 'off'; inp.spellcheck = false;
           inp.dataset.col = String(ci); inp.dataset.key = row.key;
-          inp.value = col[row.key] || '';
+          inp.value = col[row.key] != null ? String(col[row.key]) : '';
           inp.placeholder = wlTextPlaceholder(row, ci);
-          inp.addEventListener('input', function () { wl.cols[ci][row.key] = inp.value; saveWorklog(); });
+          if (statuses[ci] === 'done' && row.key !== 'serial') inp.readOnly = true;
+          inp.addEventListener('input', function () {
+            wl.cols[ci][row.key] = inp.value;
+            if (row.isDate) wlLastSurveyDate = inp.value.trim();
+            saveWorklog();
+            if (row.key === 'serial') refreshStatusClasses();
+          });
+          inp.addEventListener('blur', function () {
+            if (wlEditingDone && wlEditingDone.inp === inp) wlEditingDone = null;
+            if (wlColStatus(ci, wl.cols[ci]) === 'done' && row.key !== 'serial') inp.readOnly = true;
+          });
           td.appendChild(inp);
         } else {
           td.classList.add('wl-td-choice');
@@ -2901,7 +3227,11 @@
           var txt = wlDisplayValue(row, col, ci);
           if (txt) val.textContent = txt; else val.classList.add('empty');
           td.appendChild(val);
-          td.addEventListener('click', function () { openWorklogModal(ci, row.key); });
+          td.addEventListener('click', function () {
+            if (performance.now() < wlSuppressClickUntil) return;
+            if (wlCopy) return;
+            openWorklogModal(ci, row.key);
+          });
         }
         tr.appendChild(td);
       });
@@ -2910,10 +3240,16 @@
     wlTable.appendChild(tbody);
     renderWorklogChips();
     wlScroll.scrollLeft = prevLeft; wlScroll.scrollTop = prevTop;
+    updateCopyBar();
   }
   function wlUpdateCell(ci, key) {
     var row = WL_ROW_MAP[key]; var col = wl && wl.cols && wl.cols[ci];
-    if (!row || !col) return;
+    if (!col) return;
+    if (!row) {
+      var inpC = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
+      if (inpC) inpC.value = col[key] != null ? String(col[key]) : '';
+      return;
+    }
     if (row.type === 'text') {
       var inp = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
       if (inp) { inp.value = col[key] || ''; inp.placeholder = wlTextPlaceholder(row, ci); }
@@ -2950,6 +3286,181 @@
   }
   wlAddColBtn.addEventListener('click', addWorklogCol);
 
+  // v8: + 행 추가 (14.특이사항 아래, 15. 동의서 …)
+  function openWlRowModal() {
+    if (!wl) loadWorklog();
+    wlRowNameInput.value = '';
+    clearPointers();
+    markModalOpen(wlRowModal);
+    setTimeout(function () { try { wlRowNameInput.focus(); } catch (e) {} }, 40);
+  }
+  function addWorklogCustomRow() {
+    var name = String(wlRowNameInput.value || '').trim();
+    if (!name) { toast('행 이름을 입력해 주세요'); return; }
+    if (!wl.customRows) wl.customRows = [];
+    var maxN = 0;
+    wl.customRows.forEach(function (r) { var m = String(r.key).match(/(\d+)/); if (m) maxN = Math.max(maxN, parseInt(m[1], 10)); });
+    wl.customRows.push({ key: 'c' + (maxN + 1), name: name });
+    saveWorklog();
+    markModalClosed(wlRowModal);
+    renderWorklog();
+    toast((15 + wl.customRows.length - 1) + '. ' + name + ' 추가');
+    vibrate(8);
+  }
+  wlAddRowBtn.addEventListener('click', openWlRowModal);
+  wlRowCancel.addEventListener('click', function () { if (!modalClickAllowed(wlRowModal)) return; markModalClosed(wlRowModal); });
+  wlRowOk.addEventListener('click', function () { if (!modalClickAllowed(wlRowModal)) return; addWorklogCustomRow(); });
+  wlRowNameInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); if (modalClickAllowed(wlRowModal)) addWorklogCustomRow(); } });
+  wlRowModal.addEventListener('click', function (e) { if (e.target === wlRowModal && modalClickAllowed(wlRowModal)) markModalClosed(wlRowModal); });
+
+  // ── v8: 같은 행 탭 복사 / 0.5초 꾹 편집 ─────────────────────────────────
+  function wlCellFromEvent(e) {
+    var el = e.target && e.target.closest ? e.target.closest('td.wl-td') : null;
+    if (!el || !wlTable.contains(el)) return null;
+    return { td: el, ci: parseInt(el.dataset.col, 10), key: el.dataset.key };
+  }
+  function wlCellValueText(ci, key) {
+    var col = wl && wl.cols && wl.cols[ci];
+    if (!col) return '';
+    var row = WL_ROW_MAP[key];
+    if (row) {
+      if (row.type === 'text') return String(col[key] || '').trim();
+      return wlDisplayValue(row, col, ci);
+    }
+    return String(col[key] || '').trim();
+  }
+  function wlCloneVal(v) {
+    if (Array.isArray(v)) return v.slice();
+    if (v && typeof v === 'object') return JSON.parse(JSON.stringify(v));
+    return v;
+  }
+  function updateCopyBar() {
+    if (wlCopy) {
+      var txt = wlCellValueText(wlCopy.ci, wlCopy.key);
+      wlCopyText.textContent = '복사 중: ' + txt + ' (같은 행 탭 / 취소)';
+      wlCopyBar.hidden = false;
+    } else {
+      wlCopyBar.hidden = true;
+      wlCopyText.textContent = '';
+    }
+  }
+  function enterWlCopy(ci, key) {
+    if (key === 'serial') return false;
+    if (wlCellValueText(ci, key) === '') return false;
+    wlCopy = { ci: ci, key: key };
+    Array.prototype.forEach.call(wlTable.querySelectorAll('.wl-copy-src'), function (el) { el.classList.remove('wl-copy-src'); });
+    var td = wlTable.querySelector('.wl-td[data-col="' + ci + '"][data-key="' + key + '"]');
+    if (td) td.classList.add('wl-copy-src');
+    updateCopyBar();
+    vibrate(8);
+    return true;
+  }
+  function cancelWlCopy() {
+    if (!wlCopy) return;
+    wlCopy = null;
+    Array.prototype.forEach.call(wlTable.querySelectorAll('.wl-copy-src'), function (el) { el.classList.remove('wl-copy-src'); });
+    updateCopyBar();
+  }
+  function wlPasteCopy(tci) {
+    if (!wlCopy) return;
+    var key = wlCopy.key;
+    var srcCol = wl.cols[wlCopy.ci], dstCol = wl.cols[tci];
+    if (!srcCol || !dstCol) return;
+    dstCol[key] = wlCloneVal(srcCol[key]);
+    wlUpdateCell(tci, key);
+    saveWorklog();
+    toast('붙여넣었어요');
+    vibrate(10);
+  }
+  function wlHandleCopyTap(ci, key) {
+    if (!wlCopy) return;
+    if (key === wlCopy.key) {
+      if (ci !== wlCopy.ci) {
+        wlPasteCopy(ci);
+        cancelWlCopy();
+      } else {
+        cancelWlCopy();
+      }
+      return;
+    }
+    cancelWlCopy();
+    toast('복사 취소');
+  }
+  function wlOpenEditForCell(ci, key) {
+    var row = WL_ROW_MAP[key];
+    if (!row || row.type === 'text') {
+      var inp = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
+      if (inp) {
+        wlEditingDone = { ci: ci, key: key, inp: inp };
+        inp.readOnly = false;
+        try { inp.focus(); inp.select(); } catch (e) {}
+      }
+    } else {
+      openWorklogModal(ci, key);
+    }
+  }
+  function wlEndPress() {
+    if (wlPress) { if (wlPress.timer) clearTimeout(wlPress.timer); wlPress = null; }
+  }
+  function wlOnPointerDown(e) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    wlEndPress();
+    wlSuppressClickUntil = 0;   // 새 터치/클릭이 시작되면 이전 클릭 억제는 끝난 것
+    var cell = wlCellFromEvent(e);
+    if (!cell) return;
+    var td = cell.td;
+    var isDone = td.classList.contains('wl-done');
+    var isSerial = cell.key === 'serial';
+    if (wlCopy) {
+      e.preventDefault();
+      wlSuppressClickUntil = performance.now() + 500;
+      wlPress = { ci: cell.ci, key: cell.key, x: e.clientX, y: e.clientY, timer: null, longFired: false, td: td };
+      return;
+    }
+    if (isDone && !isSerial) {
+      e.preventDefault();
+      wlSuppressClickUntil = performance.now() + 500;
+      var press = { ci: cell.ci, key: cell.key, x: e.clientX, y: e.clientY, timer: null, longFired: false, td: td };
+      press.timer = setTimeout(function () {
+        if (wlPress !== press) return;
+        press.longFired = true;
+        wlPress = null;
+        wlSuppressClickUntil = performance.now() + 500;
+        wlOpenEditForCell(cell.ci, cell.key);
+        vibrate(14);
+      }, 500);
+      wlPress = press;
+      return;
+    }
+  }
+  function wlOnPointerMove(e) {
+    if (!wlPress) return;
+    if (Math.hypot(e.clientX - wlPress.x, e.clientY - wlPress.y) > 10) wlEndPress();
+  }
+  function wlOnPointerUp(e) {
+    var press = wlPress;
+    if (!press) return;
+    wlPress = null;
+    if (press.timer) clearTimeout(press.timer);
+    if (press.longFired) return;
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) return;
+    if (wlCopy) {
+      wlHandleCopyTap(press.ci, press.key);
+      wlSuppressClickUntil = performance.now() + 500;
+      return;
+    }
+    var td = press.td;
+    if (td.classList.contains('wl-done') && press.key !== 'serial') {
+      if (!enterWlCopy(press.ci, press.key)) toast('빈 칸이에요');
+      wlSuppressClickUntil = performance.now() + 500;
+    }
+  }
+  wlTable.addEventListener('pointerdown', wlOnPointerDown);
+  window.addEventListener('pointermove', wlOnPointerMove, { passive: true });
+  window.addEventListener('pointerup', wlOnPointerUp);
+  window.addEventListener('pointercancel', wlEndPress);
+  wlCopyCancel.addEventListener('click', function () { cancelWlCopy(); });
+
   function wlOptionButton(label, selected, onTap) {
     var b = document.createElement('button');
     b.type = 'button'; b.className = 'wl-opt' + (selected ? ' on' : '');
@@ -2981,7 +3492,7 @@
     }
 
     if (row.type === 'choice') {
-      var cur = col[key] || '';
+      var cur = wlStripNum(col[key] || '');
       var otherLabel = '기타(내용)';
       var otherActive = !!(row.other && cur.indexOf('기타') === 0);
       var otherText = '';
@@ -3000,7 +3511,8 @@
       };
       row.options.forEach(function (opt) {
         var isOther = !!(row.other && opt === otherLabel);
-        var b = wlOptionButton(opt, isOther ? otherActive : (!otherActive && cur === opt), function () {
+        var optVal = wlStripNum(opt);
+        var b = wlOptionButton(opt, isOther ? otherActive : (!otherActive && cur === optVal), function () {
           if (isOther) {
             otherActive = !otherActive;
             otherInput.hidden = !otherActive;
@@ -3010,10 +3522,10 @@
             return;
           }
           otherActive = false; otherInput.hidden = true;
-          wlApplyValue(ci, key, opt);
+          wlApplyValue(ci, key, optVal);
           var nextKey = null;
           if (row.autoNext) {
-            if (opt === '1.유') nextKey = row.autoNext;
+            if (optVal === '유') nextKey = row.autoNext;
             else wlApplyValue(ci, row.autoNext, '');
           }
           closeWlModal();
@@ -3033,12 +3545,13 @@
       };
 
     } else if (row.type === 'multi') {
-      var selected = Array.isArray(col[key]) ? col[key].slice() : [];
+      var selected = Array.isArray(col[key]) ? col[key].map(wlStripNum) : [];
       var grid2 = document.createElement('div'); grid2.className = 'wl-opt-grid';
       row.options.forEach(function (opt) {
-        var b = wlOptionButton(opt, selected.indexOf(opt) >= 0, function () {
-          var i = selected.indexOf(opt);
-          if (i >= 0) selected.splice(i, 1); else selected.push(opt);
+        var optVal = wlStripNum(opt);
+        var b = wlOptionButton(opt, selected.indexOf(optVal) >= 0, function () {
+          var i = selected.indexOf(optVal);
+          if (i >= 0) selected.splice(i, 1); else selected.push(optVal);
           b.classList.toggle('on', i < 0);
         });
         grid2.appendChild(b);
@@ -3075,11 +3588,12 @@
       var lblU = document.createElement('span'); lblU.textContent = numUnit;
       rowEl2.appendChild(numIn); rowEl2.appendChild(lblU);
       wlModalBody.appendChild(rowEl2);
-      var selOpt = col[optKey] || '';
+      var selOpt = wlStripNum(col[optKey] || '');
       var grid3 = document.createElement('div'); grid3.className = 'wl-opt-grid';
       row.options.forEach(function (opt) {
-        var b = wlOptionButton(opt, selOpt === opt, function () {
-          selOpt = opt;
+        var optVal = wlStripNum(opt);
+        var b = wlOptionButton(opt, selOpt === optVal, function () {
+          selOpt = optVal;
           Array.prototype.forEach.call(grid3.children, function (el) { el.classList.toggle('on', el === b); });
         });
         grid3.appendChild(b);
@@ -3097,6 +3611,9 @@
     } else if (row.type === 'recv') {
       var curR = (col[key] && typeof col[key] === 'object') ? col[key] : { mat: '', st: '', note: '' };
       var selMat = curR.mat || ''; var selSt = curR.st || '';
+      var legacyNote = curR.note || '';
+      var mEA = String(legacyNote).match(/^\s*(\d+)\s*EA\s*$/i);
+      var selQty = mEA ? mEA[1] : '';
       function optGrid(title, opts, getSel, setSel) {
         var lab = document.createElement('div'); lab.className = 'wl-rec-label'; lab.textContent = title; wlModalBody.appendChild(lab);
         var g = document.createElement('div'); g.className = 'wl-opt-grid';
@@ -3111,12 +3628,57 @@
       }
       optGrid('재질', WL_RECV_MATS, function () { return selMat; }, function (v) { selMat = v; });
       optGrid('상태', WL_RECV_STATES, function () { return selSt; }, function (v) { selSt = v; });
-      var noteIn = document.createElement('input');
-      noteIn.type = 'text'; noteIn.className = 'wl-other-input'; noteIn.placeholder = '메모/개수 (선택)';
-      noteIn.value = curR.note || '';
-      wlModalBody.appendChild(noteIn);
+      // v8: 개수 [1][2][3][입력] + EA
+      var qtyRow = document.createElement('div'); qtyRow.className = 'wl-qty-row';
+      var qtyLab = document.createElement('div'); qtyLab.className = 'wl-rec-label'; qtyLab.textContent = '개수';
+      qtyRow.appendChild(qtyLab);
+      var qtyBtns = document.createElement('div'); qtyBtns.className = 'wl-qty-btns';
+      var qtyField = document.createElement('div'); qtyField.className = 'wl-qty-field'; qtyField.hidden = true;
+      var qtyIn = document.createElement('input'); qtyIn.type = 'text'; qtyIn.inputMode = 'numeric'; qtyIn.pattern = '[0-9]*';
+      qtyIn.autocomplete = 'off'; qtyIn.spellcheck = false; qtyIn.placeholder = '개수';
+      qtyIn.value = (selQty && ['1', '2', '3'].indexOf(selQty) < 0) ? selQty : '';
+      if (qtyIn.value) qtyField.hidden = false;
+      var qtyUnit = document.createElement('span'); qtyUnit.className = 'wl-qty-unit'; qtyUnit.textContent = 'EA';
+      qtyField.appendChild(qtyIn); qtyField.appendChild(qtyUnit);
+      var qtyInputBtn = null;
+      function syncQtyBtns() {
+        Array.prototype.forEach.call(qtyBtns.children, function (b) {
+          if (b === qtyInputBtn) b.classList.toggle('on', qtyIn.value.trim() !== '' && ['1', '2', '3'].indexOf(selQty) < 0);
+          else b.classList.toggle('on', b.dataset.qty === selQty);
+        });
+      }
+      ['1', '2', '3'].forEach(function (q) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'wl-qty-btn'; b.dataset.qty = q; b.textContent = q;
+        b.addEventListener('click', function () {
+          selQty = q; qtyField.hidden = true; qtyIn.value = ''; syncQtyBtns();
+        });
+        qtyBtns.appendChild(b);
+      });
+      qtyInputBtn = document.createElement('button'); qtyInputBtn.type = 'button'; qtyInputBtn.className = 'wl-qty-btn'; qtyInputBtn.dataset.qty = 'input'; qtyInputBtn.textContent = '입력';
+      qtyInputBtn.addEventListener('click', function () {
+        qtyField.hidden = false;
+        if (qtyIn.value === '' && ['1', '2', '3'].indexOf(selQty) >= 0) qtyIn.value = selQty;
+        syncQtyBtns();
+        try { qtyIn.focus(); } catch (e) {}
+      });
+      qtyBtns.appendChild(qtyInputBtn);
+      qtyIn.addEventListener('input', function () {
+        var d = String(qtyIn.value).replace(/[^0-9]/g, '');
+        if (qtyIn.value !== d) qtyIn.value = d;
+        selQty = d;
+        syncQtyBtns();
+      });
+      qtyRow.appendChild(qtyBtns);
+      qtyRow.appendChild(qtyField);
+      wlModalBody.appendChild(qtyRow);
+      syncQtyBtns();
       showOk(function () {
-        var nt = noteIn.value.trim();
+        var nt = '';
+        if (selQty !== '') {
+          var dg = String(selQty).replace(/[^0-9]/g, '');
+          if (dg) nt = dg + 'EA';
+        }
+        if (!nt && legacyNote && !mEA) nt = legacyNote;
         var val = (selMat || selSt || nt) ? { mat: selMat, st: selSt, note: nt } : '';
         wlApplyValue(ci, key, val);
       }, function () { wlApplyValue(ci, key, ''); });
@@ -3145,11 +3707,9 @@
   function openWorklogSettings() {
     if (!wl) loadWorklog();
     wlSetInspector.value = wl.header.inspector || 'HT';
-    wlSetSurveyDate.value = wl.header.surveyDate || wlToday();
+    wlSetSurveyDate.value = wlLastSurveyDate || wl.header.surveyDate || wlToday();
     wlSetArea.value = wl.header.area || '';
     wlSetDistrict.value = wl.header.district || '';
-    wlSetMapNo.value = wl.header.mapNo || '';
-    wlSetRoadAddr.value = wl.header.roadAddr || '';
     clearPointers();
     markModalOpen(wlSettingsModal);
   }
@@ -3158,11 +3718,11 @@
   wlSetOk.addEventListener('click', function () {
     if (!modalClickAllowed(wlSettingsModal)) return;
     wl.header.inspector = wlSetInspector.value.trim() || 'HT';
-    wl.header.surveyDate = wlSetSurveyDate.value.trim() || wlToday();
+    var sd = wlSetSurveyDate.value.trim() || wlLastSurveyDate || wlToday();
+    wl.header.surveyDate = sd;
+    wlLastSurveyDate = sd;
     wl.header.area = wlSetArea.value.trim();
     wl.header.district = wlSetDistrict.value.trim();
-    wl.header.mapNo = wlSetMapNo.value.trim();
-    wl.header.roadAddr = wlSetRoadAddr.value.trim();
     saveWorklog();
     markModalClosed(wlSettingsModal);
     renderWorklog();
@@ -3170,6 +3730,13 @@
   });
   wlSettingsModal.addEventListener('click', function (e) { if (e.target === wlSettingsModal && modalClickAllowed(wlSettingsModal)) markModalClosed(wlSettingsModal); });
 
+  function wlHeaderCsvValue(key, col) {
+    var v = col[key];
+    if (typeof v === 'string' && v.trim() !== '') return v;
+    if (key === 'inspector') return wl.header.inspector || 'HT';
+    if (key === 'surveyDate') return wlLastSurveyDate || wl.header.surveyDate || wlToday();
+    return wl.header[key] || '';
+  }
   function wlCsvQuote(v) {
     var s = String(v == null ? '' : v);
     if (/[",\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
@@ -3177,13 +3744,17 @@
   }
   function buildWorklogCsv() {
     if (!wl) loadWorklog();
+    var cols = wl.cols;
     var lines = [];
-    lines.push(['배수설비작업일보']);
-    var h = wl.header;
-    lines.push(['조사자', h.inspector, '처리구역', h.area, '처리분구', h.district, '도엽번호', h.mapNo, '도로명 주소', h.roadAddr, '조사일자', h.surveyDate]);
-    lines.push(['항목'].concat(wl.cols.map(function (_, ci) { return wlColLetter(5 + ci); })));
-    WL_ROWS.forEach(function (row) {
-      lines.push([row.label].concat(wl.cols.map(function (col, ci) { return wlCsvValue(row, col, ci); })));
+    lines.push(['항목'].concat(cols.map(function (col, ci) { return col.serial || wlAutoSerial(ci); })));
+    lines.push(['조사자'].concat(cols.map(function (col) { return wlHeaderCsvValue('inspector', col); })));
+    lines.push(['조사일자'].concat(cols.map(function (col) { return col.surveyDate || wlHeaderCsvValue('surveyDate', col); })));
+    lines.push(['처리구역'].concat(cols.map(function (col) { return wlHeaderCsvValue('area', col); })));
+    lines.push(['처리분구'].concat(cols.map(function (col) { return wlHeaderCsvValue('district', col); })));
+    wlAllRows().forEach(function (row) {
+      if (row.key === 'serial' || row.key === 'surveyDate') return;
+      var label = row.csvLabel || row.label;
+      lines.push([label].concat(cols.map(function (col, ci) { return wlCsvValue(row, col, ci); })));
     });
     return lines.map(function (row) { return row.map(wlCsvQuote).join(','); }).join('\r\n') + '\r\n';
   }
@@ -3197,17 +3768,92 @@
   }
   wlCsvBtn.addEventListener('click', downloadWorklogCsv);
 
+  // ── v8: PDF 넘버링 ↔ 작업일보 일련번호 자동 연동 / 도곽박스 도엽번호 ──────
+  function wlColEmpty(col) {
+    var keys = Object.keys(col);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k === 'surveyDate') continue;
+      var v = col[k];
+      if (Array.isArray(v)) { if (v.length) return false; }
+      else if (v && typeof v === 'object') { if (wlRecvText(v)) return false; }
+      else if (v != null && String(v).trim() !== '') return false;
+    }
+    return true;
+  }
+  function wlFindEmptyColIndex() {
+    for (var i = 0; i < wl.cols.length; i++) if (wlColEmpty(wl.cols[i])) return i;
+    return -1;
+  }
+  function wlLinkNumbering() {
+    if (!wl) loadWorklog();
+    var labels = {};
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (a.type === 'number' && a.text && a.sheetLabel) labels[a.text] = a.sheetLabel;
+    }
+    var exists = {};
+    wl.cols.forEach(function (c) { if (c.serial) exists[c.serial] = true; });
+    var unlinked = [];
+    annotations.forEach(function (a) {
+      if (a.type === 'number' && a.text && !exists[a.text] && unlinked.indexOf(a.text) < 0) unlinked.push(a.text);
+    });
+    var changed = false;
+    wl.cols.forEach(function (c) {
+      if (c.serial && labels[c.serial] && !c.mapNo) { c.mapNo = labels[c.serial]; changed = true; }
+    });
+    unlinked.forEach(function (txt) {
+      // 1) 자동 일련번호 자리(빈 serial, 자리값이 같은 열) → 2) 완전 빈 열 → 3) 새 열
+      var ci = -1;
+      for (var j = 0; j < wl.cols.length; j++) {
+        if (!wl.cols[j].serial && wlAutoSerial(j) === txt) { ci = j; break; }
+      }
+      if (ci < 0) ci = wlFindEmptyColIndex();
+      if (ci < 0) { wl.cols.push(wlNewCol()); ci = wl.cols.length - 1; }
+      wl.cols[ci].serial = txt;
+      exists[txt] = true;
+      if (labels[txt] && !wl.cols[ci].mapNo) wl.cols[ci].mapNo = labels[txt];
+      changed = true;
+    });
+    var target = -1;
+    var lp = numbering.lastPlaced;
+    if (lp != null && lp !== '') {
+      wl.cols.forEach(function (c, ci) {
+        if (c.serial === lp || (!c.serial && wlAutoSerial(ci) === lp)) target = ci;
+      });
+    }
+    if (changed) saveWorklog();
+    return target;
+  }
+  function wlScrollToCol(ci) {
+    if (ci < 0 || !wlTable) return;
+    var td = wlTable.querySelector('.wl-td[data-col="' + ci + '"]');
+    if (!td) return;
+    var label = wlTable.querySelector('.wl-rowlabel');
+    var lw = label ? label.getBoundingClientRect().width : 104;
+    var tdR = td.getBoundingClientRect();
+    var scR = wlScroll.getBoundingClientRect();
+    var visibleLeft = scR.left + lw + 2, visibleRight = scR.right - 2;
+    var max = Math.max(0, wlScroll.scrollWidth - wlScroll.clientWidth);
+    if (tdR.left < visibleLeft) wlScroll.scrollLeft = Math.max(0, Math.min(max, wlScroll.scrollLeft + (tdR.left - visibleLeft - 4)));
+    else if (tdR.right > visibleRight) wlScroll.scrollLeft = Math.max(0, Math.min(max, wlScroll.scrollLeft + (tdR.right - visibleRight + 4)));
+  }
+
   function setWorklogOpen(open) {
     open = !!open;
     if (open === worklogOpen) return;
     worklogOpen = open;
     if (!wlModal.hidden) closeWlModal();
     if (!wlSettingsModal.hidden) markModalClosed(wlSettingsModal);
+    if (!wlRowModal.hidden) markModalClosed(wlRowModal);
+    cancelWlCopy();
     if (open) {
       worklogView.hidden = false;
       worklogBtnLabel.textContent = 'PDF';
       worklogBtn.classList.add('on');
+      var target = wlLinkNumbering();
       renderWorklog();
+      if (target >= 0) wlScrollToCol(target);
     } else {
       worklogView.hidden = true;
       worklogBtnLabel.textContent = '작업일보';
@@ -3423,6 +4069,7 @@
   pinOk.addEventListener('click', function (e) { e.preventDefault(); submitPin(); });
 
   // ── 초기화 ─────────────────────────────────────────────────────────────
+  initTheme();
   initPinLock();
   loadNumberCfg();
   loadWorklog();
@@ -3467,6 +4114,7 @@
         vectorReady: vectorReady(), vectorStatus: vecInfo.status, vectorReason: vecInfo.reason || '',
         vectorBuildMs: vecInfo.buildMs, vectorWallMs: vecInfo.wallMs, vectorItems: vecInfo.items, vectorTexts: vecInfo.texts,
         vectorLastMs: vecInfo.lastMs, vectorLastItems: vecInfo.lastItems, vectorDraws: vecInfo.draws,
+        sheetBoxes: sheetBoxes.length, sheetScanDone: sheetScanDone,
         pointers: pointers.size, longPressMs: LONG_PRESS_MS, longPressTol: LONG_PRESS_MOVE_TOL
       };
     },
@@ -3542,6 +4190,10 @@
     numberPreviewText: function (cfg, n) { return numberPreviewText(cfg || numberCfg, n || 1); },
     getNumberCfg: function () { return { enabled: !!numberCfg.enabled, prefix: numberCfg.prefix, padDigits: numberCfg.padDigits }; },
     getWorklog: function () { return wl ? JSON.parse(JSON.stringify(wl)) : null; },
+    getTheme: function () { return currentTheme(); },
+    getSheetBoxes: function () { return JSON.parse(JSON.stringify(sheetBoxes)); },
+    getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key } : null; },
+    getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
     buildWorklogCsv: buildWorklogCsv,
     setWorklogOpen: setWorklogOpen,
     addWorklogCol: addWorklogCol,

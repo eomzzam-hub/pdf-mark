@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1f242c">
+<meta name="theme-color" content="#ffffff">
+<script>try{var _t=localStorage.getItem('pdfMarkupTheme_v1');document.documentElement.dataset.theme=(_t==='dark'?'dark':'light');}catch(e){document.documentElement.dataset.theme='light';}</script>
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="배수설비">
@@ -28,23 +29,32 @@
     </div>
   </div>
 
-  <!-- ■ 상단 바 -->
+  <!-- ■ 상단 바 (v8: 3열 — 좌 [열기][다크] | 가운데 [작업일보] | 우 [↩][↪][저장]) -->
   <header id="topbar">
-    <label class="tbtn accent open-label" id="openLabel">
-      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
-      <span>PDF 열기</span>
-      <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
-    </label>
-    <select id="pageSelect" aria-label="페이지" hidden></select>
-    <div class="spacer"></div>
-    <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
-    <button id="undoBtn" class="tbtn icon-only" type="button" title="되돌리기" aria-label="되돌리기" disabled>
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
-    </button>
-    <button id="saveBtn" class="tbtn primary" type="button" disabled>
-      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
-      <span>저장</span>
-    </button>
+    <div class="tb-group tb-left">
+      <label class="tbtn accent open-label" id="openLabel">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
+        <span>열기</span>
+        <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+      </label>
+      <button id="themeBtn" class="tbtn" type="button" title="테마 바꾸기" aria-label="테마 바꾸기"><span id="themeBtnLabel">다크</span></button>
+      <select id="pageSelect" aria-label="페이지" hidden></select>
+    </div>
+    <div class="tb-center">
+      <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
+    </div>
+    <div class="tb-group tb-right">
+      <button id="undoBtn" class="tbtn icon-only" type="button" title="되돌리기" aria-label="되돌리기" disabled>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
+      </button>
+      <button id="redoBtn" class="tbtn icon-only" type="button" title="다시 실행" aria-label="다시 실행" disabled>
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleX(-1)"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
+      </button>
+      <button id="saveBtn" class="tbtn primary" type="button" disabled>
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
+        <span>저장</span>
+      </button>
+    </div>
   </header>
 
   <!-- ■ 도면 영역 -->
@@ -129,6 +139,7 @@
         <strong class="wl-title">배수설비작업일보</strong>
         <div class="wl-tools">
           <button type="button" id="wlAddColBtn" class="wl-hbtn">+ 열 추가</button>
+          <button type="button" id="wlAddRowBtn" class="wl-hbtn">+ 행 추가</button>
           <button type="button" id="wlCsvBtn" class="wl-hbtn">CSV 다운로드</button>
           <button type="button" id="wlSettingsBtn" class="wl-hbtn">설정</button>
         </div>
@@ -137,6 +148,23 @@
     </div>
     <div class="wl-scroll" id="wlScroll">
       <table class="wl-table" id="wlTable"></table>
+    </div>
+    <div id="wlCopyBar" hidden>
+      <span id="wlCopyText"></span>
+      <button type="button" id="wlCopyCancel">취소</button>
+    </div>
+  </div>
+
+  <!-- ■ 작업일보 행 추가 모달 (v8) -->
+  <div id="wlRowModal" class="modal" hidden>
+    <div class="modal-card wl-row-modal-card">
+      <h3>행 추가</h3>
+      <input id="wlRowNameInput" class="wl-other-input" type="text" placeholder="행 이름 (예: 동의서)" autocomplete="off" spellcheck="false" inputmode="text">
+      <p class="modal-help">14.특이사항 아래에 추가됩니다 (예: 15. 동의서)</p>
+      <div class="modal-actions">
+        <button type="button" id="wlRowCancel" class="tbtn">취소</button>
+        <button type="button" id="wlRowOk" class="tbtn primary">확인</button>
+      </div>
     </div>
   </div>
 
@@ -163,10 +191,8 @@
         <label>조사일자<input type="text" id="wlSetSurveyDate" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"></label>
         <label>처리구역<input type="text" id="wlSetArea" autocomplete="off" spellcheck="false"></label>
         <label>처리분구<input type="text" id="wlSetDistrict" autocomplete="off" spellcheck="false"></label>
-        <label>도엽번호<input type="text" id="wlSetMapNo" autocomplete="off" spellcheck="false"></label>
-        <label class="wl-set-wide">도로명 주소<input type="text" id="wlSetRoadAddr" autocomplete="off" spellcheck="false"></label>
       </div>
-      <p class="modal-help">한 번 입력하면 모든 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)</p>
+      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)</p>
       <div class="modal-actions">
         <button type="button" id="wlSetCancel" class="tbtn">취소</button>
         <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
@@ -201,7 +227,7 @@
       <div class="num-prefix-panel">
         <div class="num-prefix-row">
           <label class="num-prefix-check"><input type="checkbox" id="numPrefixEnabled" autocomplete="off"><span>머리말</span></label>
-          <input id="numPrefixInput" type="text" placeholder="예: GS" autocomplete="off" spellcheck="false" autocapitalize="characters" inputmode="text">
+          <input id="numPrefixInput" type="text" placeholder="예: HT" autocomplete="off" spellcheck="false" autocapitalize="characters" inputmode="text">
           <div class="num-unit-group" role="group" aria-label="자릿수">
             <button type="button" id="numUnitHundred" class="num-unit-btn on" aria-pressed="true">백단위</button>
             <button type="button" id="numUnitThousand" class="num-unit-btn" aria-pressed="false">천단위</button>
