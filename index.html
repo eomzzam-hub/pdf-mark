@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=18">
+<link rel="stylesheet" href="styles.css?v=19">
 </head>
 <body>
 <div id="app">
@@ -234,8 +234,21 @@
         <button type="button" id="photoBBtn" class="photo-btn"><strong>정화조 -B</strong><span id="photoBCount" class="photo-cnt"></span></button>
       </div>
       <p class="modal-help">두 손가락으로 확대·축소 · 버튼을 누르면 지금 화면 그대로 4:3 촬영해 바로 저장합니다</p>
-      <div class="modal-actions">
+      <div class="modal-actions photo-actions">
+        <button type="button" id="photoReset" class="tbtn photo-reset-btn">초기화</button>
         <button type="button" id="photoClose" class="tbtn">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ 사진 개수 초기화 확인 모달 (v19: 현재 세대 번호만 0장으로) -->
+  <div id="photoResetModal" class="modal photo-reset-modal" hidden>
+    <div class="modal-card photo-reset-card">
+      <h3>사진 개수 초기화</h3>
+      <p class="photo-reset-msg" id="photoResetMsg"></p>
+      <div class="modal-actions">
+        <button type="button" id="photoResetCancel" class="tbtn">취소</button>
+        <button type="button" id="photoResetOk" class="tbtn danger-solid">초기화</button>
       </div>
     </div>
   </div>
@@ -332,8 +345,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=18"></script>
-<script src="vector.js?v=18"></script>
-<script src="app.js?v=18"></script>
+<script src="symbols.js?v=19"></script>
+<script src="vector.js?v=19"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

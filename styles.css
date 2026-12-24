@@ -625,6 +625,13 @@ button, select, textarea, input { font-family: inherit; }
 .photo-btn:active { filter: brightness(.95); }
 .photo-cnt { min-height: 15px; font-size: 12.5px; font-weight: 700; color: var(--accent-text); }
 .photo-card .modal-actions { justify-content: center; }
+/* v19: 사진 촬영 창 [초기화] 버튼(연한 빨강) + 확인 모달 */
+.photo-actions { align-items: center; }
+.tbtn.photo-reset-btn { background: var(--danger-bg); border-color: #FCA5A5; color: var(--danger-ink); }
+.photo-reset-modal { z-index: 70; }
+.photo-reset-card { max-width: 320px; }
+.photo-reset-card .photo-reset-msg { font-size: 13.5px; font-weight: 700; color: var(--text); text-align: center; }
+.tbtn.danger-solid { background: var(--danger-ink); border-color: var(--danger-ink); color: #FFFFFF; }
 /* v11: 뷰파인더 = 정확히 4:3 가로 고정, 핀치줌 가능(touch-action:none) */
 .photo-cam {
   position: relative; width: 100%; aspect-ratio: 4 / 3; overflow: hidden;

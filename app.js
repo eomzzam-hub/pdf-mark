@@ -152,6 +152,11 @@
   var photoACount = $('#photoACount');
   var photoBCount = $('#photoBCount');
   var photoClose = $('#photoClose');
+  var photoReset = $('#photoReset');
+  var photoResetModal = $('#photoResetModal');
+  var photoResetMsg = $('#photoResetMsg');
+  var photoResetCancel = $('#photoResetCancel');
+  var photoResetOk = $('#photoResetOk');
   var photoVideo = $('#photoVideo');
   var photoCamMsg = $('#photoCamMsg');
   // v11 DOM (사진: 4:3 뷰파인더 · 줌 배지 · 렌즈 토글)
@@ -1839,6 +1844,7 @@
   }
   function closeTopModal() {
     if (!dupSymbolModal.hidden) { closeDupModal(false); return true; }
+    if (photoResetModal && !photoResetModal.hidden) { closePhotoResetConfirm(); return true; }
     if (!photoModal.hidden) { closePhotoModal(); return true; }
     if (!wlDelRowModal.hidden) { closeWlDelRowModal(); return true; }
     if (!wlRowModal.hidden) { markModalClosed(wlRowModal); return true; }
@@ -2500,9 +2506,31 @@
   window.addEventListener('pointermove', onPhotoPointerMove, { passive: true });
   window.addEventListener('pointerup', onPhotoPointerUp);
   window.addEventListener('pointercancel', onPhotoPointerUp);
+  var photoResetHouse = null;   // v19: 확인 모달을 연 세대 번호
+  function openPhotoResetConfirm() {
+    if (!photoResetModal) return;
+    var house = photoCurHouse() || '미지정';
+    photoResetHouse = house;
+    if (photoResetMsg) photoResetMsg.textContent = house + ' 사진 개수를 0장으로 초기화할까요?';
+    markModalOpen(photoResetModal);
+  }
+  function closePhotoResetConfirm() {
+    if (photoResetModal && !photoResetModal.hidden) markModalClosed(photoResetModal);
+    photoResetHouse = null;
+  }
+  function applyPhotoReset() {
+    var house = photoResetHouse || photoCurHouse() || '미지정';
+    // v19: 이 세대 번호 하나만 0장으로 — 다른 세대 장수는 그대로 둔다
+    delete photoCounts[house];
+    savePhotoCounts();
+    updatePhotoModal();
+    closePhotoResetConfirm();
+    toast(house + ' 사진 개수 초기화 완료');
+  }
   function openPhotoModal() {
     loadPhotoCounts();
     photoCloseAfterShot = false;
+    if (photoResetModal && !photoResetModal.hidden) closePhotoResetConfirm();
     photoHouseInput.value = (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
     photoLensRequest = null;
     photoLensList = []; photoLensWide = null; photoLensMain = null; photoLensActive = '1';
@@ -2514,6 +2542,7 @@
     startPhotoCamera();
   }
   function closePhotoModal() {
+    if (photoResetModal && !photoResetModal.hidden) closePhotoResetConfirm();
     // v18: 촬영 저장 중이면 카메라 정지를 저장 완료까지 미룬다
     if (photoShotBusy) photoCloseAfterShot = true;
     else stopPhotoCamera();
@@ -2522,6 +2551,11 @@
   if (photoFlash) photoFlash.addEventListener('animationend', function () { try { photoFlash.classList.remove('on'); } catch (e) {} });  if (photoBtn) photoBtn.addEventListener('click', openPhotoModal);
   if (photoClose) photoClose.addEventListener('click', function () { if (!modalClickAllowed(photoModal)) return; closePhotoModal(); });
   if (photoModal) photoModal.addEventListener('click', function (e) { if (e.target === photoModal && modalClickAllowed(photoModal)) closePhotoModal(); });
+  // v19: 사진 개수 초기화 버튼 → 앱 스타일 확인 모달 → 이 세대만 0장으로
+  if (photoReset) photoReset.addEventListener('click', function () { if (!modalClickAllowed(photoModal)) return; openPhotoResetConfirm(); });
+  if (photoResetCancel) photoResetCancel.addEventListener('click', function () { if (!modalClickAllowed(photoResetModal)) return; closePhotoResetConfirm(); });
+  if (photoResetModal) photoResetModal.addEventListener('click', function (e) { if (e.target === photoResetModal && modalClickAllowed(photoResetModal)) closePhotoResetConfirm(); });
+  if (photoResetOk) photoResetOk.addEventListener('click', function () { if (!modalClickAllowed(photoResetModal)) return; applyPhotoReset(); });
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
   if (photoABtn) photoABtn.addEventListener('click', function () { snapPhoto('A'); });
   if (photoBBtn) photoBBtn.addEventListener('click', function () { snapPhoto('B'); });
