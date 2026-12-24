@@ -278,6 +278,206 @@ button, select, textarea, input { font-family: inherit; }
 .save-choice span { font-size: 11.5px; color: #9fb0c8; font-weight: 600; }
 .save-choice:active { background: #2f74ff; border-color: #4d8dff; }
 
+/* ───────── v7: 최초 1회 PIN 잠금 화면 ───────── */
+#pinLock {
+  position: fixed; inset: 0; z-index: 200;
+  display: flex; align-items: center; justify-content: center;
+  padding: 22px;
+  background: radial-gradient(ellipse at 50% 35%, #16233a 0%, #0b1220 68%, #070c14 100%);
+  color: #e9eef7;
+}
+.pin-card {
+  width: 100%; max-width: 320px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 12px;
+  padding: 26px 20px 20px;
+  background: #1b222d;
+  border: 1px solid rgba(255, 255, 255, .1);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, .6);
+  text-align: center;
+}
+.pin-title { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -0.4px; color: #ffffff; }
+.pin-sub { margin: -4px 0 6px; font-size: 13px; font-weight: 600; color: #c8d3e3; }
+.pin-input {
+  width: 100%; padding: 12px 10px;
+  background: #0f141b; color: #fff;
+  border: 1.5px solid #344052; border-radius: 12px;
+  font-size: 26px; font-weight: 800; text-align: center;
+  letter-spacing: 14px; text-indent: 14px; outline: none;
+  font-variant-numeric: tabular-nums;
+}
+.pin-input:focus { border-color: #4d8dff; }
+.pin-input::placeholder { color: #55657a; letter-spacing: 8px; text-indent: 8px; }
+.pin-error { min-height: 18px; font-size: 12.5px; font-weight: 700; color: #ff7b86; }
+.pin-ok { height: 46px; font-size: 16px; font-weight: 800; border-radius: 12px; }
+@keyframes pinShake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+.pin-card.shake { animation: pinShake .32s ease; }
+
+/* ───────── v7: 넘버링 머리말/자릿수 모달 ───────── */
+.number-card { max-width: 356px; gap: 10px; }
+.num-prefix-panel {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 10px 9px;
+  border: 1.5px solid #4d8dff;
+  border-radius: 12px;
+  background: rgba(47, 116, 255, .09);
+}
+.num-prefix-row { display: flex; align-items: center; gap: 6px; }
+.num-prefix-check {
+  display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
+  font-size: 13px; font-weight: 800; color: #e9eef7; white-space: nowrap;
+}
+.num-prefix-check input { width: 20px; height: 20px; margin: 0; accent-color: #2f74ff; }
+#numPrefixInput {
+  flex: 1 1 auto; min-width: 0; width: 52px;
+  padding: 8px 6px; background: #0f141b; color: #fff;
+  border: 1px solid #344052; border-radius: 9px;
+  font-size: 15px; font-weight: 800; text-align: center; outline: none;
+}
+#numPrefixInput:focus { border-color: #4d8dff; }
+.num-unit-group { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.num-unit-btn {
+  padding: 8px 7px; border-radius: 9px; border: 1px solid #3a4d6a;
+  background: #232d3b; color: #cfd9e8; font-size: 11px; font-weight: 800;
+  letter-spacing: -0.3px; white-space: nowrap; cursor: pointer;
+}
+.num-unit-btn.on { background: #2f74ff; border-color: #6aa0ff; color: #fff; }
+.num-preview {
+  font-size: 11.5px; line-height: 1.45; font-weight: 700; color: #9cc0ff;
+  letter-spacing: -0.2px; word-break: break-all;
+}
+
+/* ───────── v7: 같은 심볼 연속 입력 확인 모달 ───────── */
+.dup-card {
+  align-items: center; text-align: center; gap: 10px;
+  max-width: 318px; padding: 20px 16px 16px;
+}
+.dup-icon { width: 88px; height: 88px; display: flex; align-items: center; justify-content: center; }
+.dup-icon svg { width: 88px; height: 88px; display: block; }
+.dup-title { font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+.dup-sub { margin: 0; font-size: 12.5px; font-weight: 700; color: #6fa5ff; }
+.dup-actions { display: flex; gap: 8px; width: 100%; margin-top: 4px; }
+.dup-btn { flex: 1 1 0; height: 44px; font-size: 15px; border-radius: 11px; }
+
+/* ───────── v7: 작업일보 전체 화면 엑셀형 입력표 ───────── */
+#worklogView {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  top: calc(50px + env(safe-area-inset-top));
+  z-index: 25;
+  display: flex; flex-direction: column;
+  background: #121821; color: #e9eef7;
+}
+.wl-top {
+  flex: 0 0 auto; padding: 6px 8px 6px;
+  background: #171e29; border-bottom: 1px solid rgba(255, 255, 255, .08);
+  display: flex; flex-direction: column; gap: 5px;
+}
+.wl-title-row { display: flex; align-items: center; gap: 6px; }
+.wl-title { font-size: 14px; font-weight: 800; letter-spacing: -0.3px; margin-right: auto; white-space: nowrap; }
+.wl-tools { display: flex; gap: 4px; flex: 0 0 auto; }
+.wl-hbtn {
+  border: 1px solid #3a4a63; background: #243147; color: #e9eef7;
+  border-radius: 8px; padding: 6px 7px; font-size: 11px; font-weight: 800;
+  letter-spacing: -0.3px; white-space: nowrap; cursor: pointer;
+}
+.wl-hbtn:active { background: #2f74ff; border-color: #4d8dff; }
+.wl-chips { display: flex; gap: 4px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 1px; }
+.wl-chip {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 7px; border-radius: 8px; border: 1px solid #2f3d50; background: #1d2634;
+  color: #b9c7da; font-size: 10.5px; font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.wl-chip b { color: #8fb4ff; font-weight: 800; }
+.wl-chip span { color: #e9eef7; max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+.wl-scroll {
+  flex: 1 1 auto; min-height: 0; overflow: auto;
+  -webkit-overflow-scrolling: touch; touch-action: pan-x pan-y; background: #0f141b;
+}
+.wl-table { border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.wl-table th, .wl-table td { border-right: 1px solid #2a3648; border-bottom: 1px solid #2a3648; padding: 0; }
+.wl-corner {
+  position: sticky; left: 0; top: 0; z-index: 6;
+  width: 126px; min-width: 126px; max-width: 126px; height: 24px;
+  background: #1d2634; color: #8ea2bc; font-size: 9px; font-weight: 800; text-align: center;
+}
+.wl-colhead {
+  position: sticky; top: 0; z-index: 4;
+  width: 104px; min-width: 104px; max-width: 104px; height: 24px;
+  background: #1d2634; color: #9fb2ca; font-size: 11px; font-weight: 800; text-align: center;
+}
+.wl-rowlabel {
+  position: sticky; left: 0; z-index: 3;
+  width: 126px; min-width: 126px; max-width: 126px;
+  background: #1a2330; text-align: left; padding: 5px 6px; vertical-align: middle;
+  box-shadow: 1px 0 0 #2a3648;
+}
+.wl-rl { display: block; font-size: 11.5px; font-weight: 800; color: #e3eaf5; letter-spacing: -0.3px; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wl-rh { display: block; margin-top: 2px; font-size: 8.5px; font-weight: 600; color: #7d90a8; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wl-td { width: 104px; min-width: 104px; max-width: 104px; background: #141c27; vertical-align: middle; }
+.wl-td:active { background: #1b2a44; }
+.wl-td-text { padding: 0; }
+.wl-input {
+  width: 100%; min-width: 0; height: 30px; padding: 0 5px;
+  border: none; background: transparent; color: #fff;
+  font-size: 11.5px; font-weight: 700; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.wl-input:focus { background: #1b2a44; box-shadow: inset 0 0 0 1.5px #4d8dff; }
+.wl-input::placeholder { color: #7f93ad; opacity: .95; font-weight: 600; }
+.wl-val {
+  min-height: 30px; padding: 4px 5px;
+  display: flex; align-items: center; justify-content: center; text-align: center;
+  font-size: 11px; font-weight: 700; color: #e9eef7; line-height: 1.2;
+  word-break: keep-all; overflow-wrap: anywhere; cursor: pointer;
+}
+.wl-val.empty { color: #55657a; font-weight: 600; font-size: 12px; }
+.wl-val.empty::before { content: '+'; }
+.wl-modal-card { max-width: 356px; max-height: 86vh; overflow-y: auto; }
+.wl-modal-body { display: flex; flex-direction: column; gap: 9px; }
+.wl-opt-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+.wl-opt {
+  padding: 11px 6px; border-radius: 10px; border: 1.5px solid #3a4a63;
+  background: #232f42; color: #e9eef7; font-size: 12.5px; font-weight: 800;
+  letter-spacing: -0.3px; cursor: pointer; text-align: center;
+}
+.wl-opt.on { background: #1c3e7c; border-color: #4d8dff; color: #fff; }
+.wl-opt:active { filter: brightness(1.15); }
+.wl-other-input {
+  width: 100%; padding: 10px 11px; border-radius: 10px;
+  border: 1px solid #344052; background: #0f141b; color: #fff;
+  font-size: 15px; font-weight: 700; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.wl-other-input:focus { border-color: #4d8dff; }
+.wl-rec-label { font-size: 11px; font-weight: 800; color: #8fb4ff; }
+.wl-field-row { display: flex; align-items: center; gap: 6px; }
+.wl-field-row input {
+  flex: 1 1 0; min-width: 0; padding: 9px 8px; border-radius: 9px;
+  border: 1px solid #344052; background: #0f141b; color: #fff;
+  font-size: 15px; font-weight: 700; text-align: center; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.wl-field-row input:focus { border-color: #4d8dff; }
+.wl-field-row span { font-size: 12px; color: #9fb0c8; font-weight: 700; white-space: nowrap; }
+.wl-modal-actions { align-items: center; }
+.wl-clear-btn { background: #4a2730; color: #ffd7dc; }
+.wl-settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.wl-settings-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; font-weight: 800; color: #9fb0c8; }
+.wl-settings-grid label.wl-set-wide { grid-column: 1 / -1; }
+.wl-settings-grid input {
+  padding: 8px 9px; border-radius: 9px; border: 1px solid #344052;
+  background: #0f141b; color: #fff; font-size: 14px; font-weight: 700; outline: none;
+  user-select: text; -webkit-user-select: text;
+}
+.wl-settings-grid input:focus { border-color: #4d8dff; }
+#worklogBtn.on { background: #2f74ff; color: #fff; }
+
 @media (max-height: 620px) {
   .tray-item svg { height: 34px; }
 }

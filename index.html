@@ -17,6 +17,17 @@
 <body>
 <div id="app">
 
+  <!-- ■ 최초 1회 PIN 잠금 (v7) -->
+  <div id="pinLock" hidden>
+    <div class="pin-card">
+      <h1 class="pin-title">배수설비</h1>
+      <p class="pin-sub">최초 1회 비밀번호를 입력해 주세요</p>
+      <input id="pinInput" class="pin-input" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]*" autocomplete="off" spellcheck="false" placeholder="••••" aria-label="비밀번호 4자리">
+      <div id="pinError" class="pin-error" hidden>비밀번호가 올바르지 않습니다</div>
+      <button type="button" id="pinOk" class="tbtn primary pin-ok">확인</button>
+    </div>
+  </div>
+
   <!-- ■ 상단 바 -->
   <header id="topbar">
     <label class="tbtn accent open-label" id="openLabel">
@@ -26,6 +37,7 @@
     </label>
     <select id="pageSelect" aria-label="페이지" hidden></select>
     <div class="spacer"></div>
+    <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
     <button id="undoBtn" class="tbtn icon-only" type="button" title="되돌리기" aria-label="되돌리기" disabled>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
     </button>
@@ -110,6 +122,58 @@
     </button>
   </nav>
 
+  <!-- ■ 작업일보 (v7) — 전체 화면 엑셀형 입력표 -->
+  <div id="worklogView" hidden>
+    <div class="wl-top">
+      <div class="wl-title-row">
+        <strong class="wl-title">배수설비작업일보</strong>
+        <div class="wl-tools">
+          <button type="button" id="wlAddColBtn" class="wl-hbtn">+ 열 추가</button>
+          <button type="button" id="wlCsvBtn" class="wl-hbtn">CSV 다운로드</button>
+          <button type="button" id="wlSettingsBtn" class="wl-hbtn">설정</button>
+        </div>
+      </div>
+      <div class="wl-chips" id="wlChips"></div>
+    </div>
+    <div class="wl-scroll" id="wlScroll">
+      <table class="wl-table" id="wlTable"></table>
+    </div>
+  </div>
+
+  <!-- ■ 작업일보 선택/입력 모달 -->
+  <div id="wlModal" class="modal" hidden>
+    <div class="modal-card wl-modal-card">
+      <h3 id="wlModalTitle"></h3>
+      <div id="wlModalBody" class="wl-modal-body"></div>
+      <div class="modal-actions wl-modal-actions">
+        <button type="button" id="wlModalClear" class="tbtn wl-clear-btn">지우기</button>
+        <span class="spacer"></span>
+        <button type="button" id="wlModalCancel" class="tbtn">취소</button>
+        <button type="button" id="wlModalOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ 작업일보 고정 설정 모달 -->
+  <div id="wlSettingsModal" class="modal" hidden>
+    <div class="modal-card wl-modal-card">
+      <h3>사업 고정 설정</h3>
+      <div class="wl-settings-grid">
+        <label>조사자<input type="text" id="wlSetInspector" autocomplete="off" spellcheck="false" placeholder="HT"></label>
+        <label>조사일자<input type="text" id="wlSetSurveyDate" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"></label>
+        <label>처리구역<input type="text" id="wlSetArea" autocomplete="off" spellcheck="false"></label>
+        <label>처리분구<input type="text" id="wlSetDistrict" autocomplete="off" spellcheck="false"></label>
+        <label>도엽번호<input type="text" id="wlSetMapNo" autocomplete="off" spellcheck="false"></label>
+        <label class="wl-set-wide">도로명 주소<input type="text" id="wlSetRoadAddr" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <p class="modal-help">한 번 입력하면 모든 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)</p>
+      <div class="modal-actions">
+        <button type="button" id="wlSetCancel" class="tbtn">취소</button>
+        <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ■ 글자 입력 모달 -->
   <div id="textModal" class="modal" hidden>
     <div class="modal-card text-card">
@@ -129,15 +193,39 @@
     </div>
   </div>
 
-  <!-- ■ 넘버링 번호 설정 모달 -->
+  <!-- ■ 넘버링 번호 설정 모달 (최초 설정 · 다음 번호 재설정 동일) -->
   <div id="numberModal" class="modal" hidden>
-    <div class="modal-card">
-      <h3 id="numberTitle">시작 번호</h3>
-      <input id="numberInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" placeholder="예: 101">
-      <p id="numberHelp" class="modal-help">비어 있는 번호부터 자동으로 채워집니다.</p>
+    <div class="modal-card number-card">
+      <h3 id="numberTitle">다음 번호 재설정 (최초 설정 동일)</h3>
+      <input id="numberInput" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" spellcheck="false" placeholder="예: 1">
+      <div class="num-prefix-panel">
+        <div class="num-prefix-row">
+          <label class="num-prefix-check"><input type="checkbox" id="numPrefixEnabled" autocomplete="off"><span>머리말</span></label>
+          <input id="numPrefixInput" type="text" placeholder="예: GS" autocomplete="off" spellcheck="false" autocapitalize="characters" inputmode="text">
+          <div class="num-unit-group" role="group" aria-label="자릿수">
+            <button type="button" id="numUnitHundred" class="num-unit-btn on" aria-pressed="true">백단위</button>
+            <button type="button" id="numUnitThousand" class="num-unit-btn" aria-pressed="false">천단위</button>
+          </div>
+        </div>
+        <div id="numPreview" class="num-preview">미리보기: 1, 2, 3, 4 ...</div>
+      </div>
+      <p id="numberHelp" class="modal-help">입력한 번호부터 빈 번호를 자동으로 채웁니다.</p>
       <div class="modal-actions">
         <button type="button" id="numberCancel" class="tbtn">취소</button>
         <button type="button" id="numberOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ 같은 심볼 연속 입력 확인 모달 (v7 A안) -->
+  <div id="dupSymbolModal" class="modal" hidden>
+    <div class="modal-card dup-card">
+      <div id="dupSymbolIcon" class="dup-icon" aria-hidden="true"></div>
+      <h3 class="dup-title">같은 심볼 연속 입력중입니다</h3>
+      <p class="dup-sub">다른 심볼 선택·다른 작업 후에는 바로 입력 가능</p>
+      <div class="dup-actions">
+        <button type="button" id="dupCancel" class="tbtn dup-btn">취소</button>
+        <button type="button" id="dupOk" class="tbtn primary dup-btn">확인</button>
       </div>
     </div>
   </div>
