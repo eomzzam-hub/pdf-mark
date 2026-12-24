@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
 <div id="app">
@@ -66,6 +66,12 @@
       <p>도면 PDF를 열어 주세요</p>
       <label class="big-open-btn" for="fileInput">PDF 열기</label>
     </div>
+
+    <!-- ■ v21: 도면 오른쪽 위 [찾기] (번호 검색 → 해당 번호로 바로 이동) -->
+    <button type="button" id="findBtn" class="find-btn" aria-label="번호 검색" title="번호 검색" hidden>
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+      <span>찾기</span>
+    </button>
 
     <div id="polyBar" hidden>
       <button type="button" id="polyUndoBtn">한 점 취소</button>
@@ -222,6 +228,11 @@
       <div id="photoCam" class="photo-cam">
         <video id="photoVideo" playsinline autoplay muted></video>
         <div id="photoZoomBadge" class="photo-zoom-badge">1.0x</div>
+        <!-- v21: 방금 찍은 사진 2초 썸네일 미리보기 (뷰파인더 왼쪽 위) -->
+        <div id="photoThumb" class="photo-thumb" hidden aria-hidden="true">
+          <img id="photoThumbImg" class="photo-thumb-img" alt="">
+          <span id="photoThumbLabel" class="photo-thumb-label"></span>
+        </div>
         <!-- v20: 한 줄 원탭 배율 버튼 [0.5x | 1x | 2x | 3x] (0.5x 는 후면 초광각이 있을 때만) -->
         <div id="photoLensToggle" class="photo-lens-toggle" role="group" aria-label="카메라 배율" hidden>
           <button type="button" id="photoLens05" class="photo-lens-btn" data-zoom="0.5">0.5x</button>
@@ -332,6 +343,33 @@
     </div>
   </div>
 
+  <!-- ■ v21: 번호 검색 모달 (찾기 → 번호 입력 → 해당 번호로 이동) -->
+  <div id="searchModal" class="modal" hidden>
+    <div class="modal-card search-card">
+      <h3>번호 검색</h3>
+      <input id="searchInput" class="search-input" type="text" placeholder="예: 17 또는 HT-017" autocomplete="off" spellcheck="false" autocapitalize="characters" inputmode="text" aria-label="찾을 번호">
+      <div id="searchChips" class="search-chips" hidden></div>
+      <p id="searchHint" class="modal-help">번호를 입력하면 도면에서 찾아 이동합니다</p>
+      <div class="modal-actions">
+        <button type="button" id="searchCancel" class="tbtn">취소</button>
+        <button type="button" id="searchGo" class="tbtn primary" disabled>이동</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ v21: 사진 부족 확인 모달 (다음 번호를 찍기 전, 이전 번호 사진이 2장 미만이면) -->
+  <div id="photoWarnModal" class="modal" hidden>
+    <div class="modal-card photo-warn-card">
+      <h3>사진 확인</h3>
+      <p id="photoWarnMsg" class="photo-warn-msg"></p>
+      <div class="photo-warn-actions">
+        <button type="button" id="photoWarnCancel" class="tbtn">취소</button>
+        <button type="button" id="photoWarnShoot" class="tbtn">사진 찍기</button>
+        <button type="button" id="photoWarnGo" class="tbtn primary">계속</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ■ 안내 (파일 없음 알림 등) -->
   <div id="infoModal" class="modal" hidden>
     <div class="modal-card">
@@ -348,8 +386,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=20"></script>
-<script src="vector.js?v=20"></script>
-<script src="app.js?v=20"></script>
+<script src="symbols.js?v=21"></script>
+<script src="vector.js?v=21"></script>
+<script src="app.js?v=21"></script>
 </body>
 </html>

@@ -159,6 +159,22 @@
   var photoResetOk = $('#photoResetOk');
   var photoVideo = $('#photoVideo');
   var photoCamMsg = $('#photoCamMsg');
+  // v21 DOM (번호 검색 · 사진 부족 확인 · 2초 썸네일)
+  var findBtn = $('#findBtn');
+  var searchModal = $('#searchModal');
+  var searchInput = $('#searchInput');
+  var searchChips = $('#searchChips');
+  var searchHint = $('#searchHint');
+  var searchCancel = $('#searchCancel');
+  var searchGo = $('#searchGo');
+  var photoWarnModal = $('#photoWarnModal');
+  var photoWarnMsg = $('#photoWarnMsg');
+  var photoWarnCancel = $('#photoWarnCancel');
+  var photoWarnShoot = $('#photoWarnShoot');
+  var photoWarnGo = $('#photoWarnGo');
+  var photoThumb = $('#photoThumb');
+  var photoThumbImg = $('#photoThumbImg');
+  var photoThumbLabel = $('#photoThumbLabel');
   // v11 DOM (사진: 4:3 뷰파인더 · 줌 배지 · 렌즈 토글)
   var photoCam = $('#photoCam');
   var photoFlash = $('#photoFlash');   // v18: 셔터 흰색 플래시
@@ -953,6 +969,13 @@
         var a = annotations[k];
         if (a.page === pageNum) drawAnnotation(ctx, a);
       }
+      // v21 #5: 사진 부족(<2장) 번호 옆 빨간 점 — 화면 오버레이 전용 (PDF·DXF 저장에는 들어가지 않는다)
+      for (var kd = 0; kd < annotations.length; kd++) {
+        var ad = annotations[kd];
+        if (ad.page === pageNum && ad.type === 'number') drawPhotoShortDot(ctx, ad);
+      }
+      // v21 #1: 번호 검색 이동 직후 잠깐 빨간 펄스 링 (화면 전용)
+      if (searchPulse && searchPulse.page === pageNum) drawSearchPulse(ctx);
       if (single && single.mode === 'drag' && single.armed && single.ann && single.ann.page === pageNum) drawDragHighlight(ctx, single.ann);
       if (draftPoly && draftPoly.page === pageNum) drawDraftPoly(ctx);
       if (activeDraw && activeDraw.page === pageNum) drawPenStroke(ctx, activeDraw, null);
@@ -1308,6 +1331,7 @@
     vertexEdit = null; cancelLongPress();
     numbering = { base: null, lastPlaced: null };
     lastStampedSymbolId = null; pendingDup = null;
+    pendingNumberPlace = null; cancelNumberJump(); searchPulse = null;
     updateNumberBadge(); updateRotateHint(); updateUndoBtn(); updatePolyBar(); updateVertexBar();
     pageProxy = null; pageW = 0; pageH = 0; fitted = false;
     baseCache = {}; mipCache = {}; baseLayer = null; sharpFrame = null;
@@ -1336,6 +1360,7 @@
       setBusy(false);
       draw();
       sharpenNow();
+      updateFindBtn();
       toast(pdfName + ' 열었어요');
       if (persist !== false) idbSavePdf(bytes, pdfName, pdfSize);
     });
@@ -1828,6 +1853,7 @@
     el._openedAt = performance.now();
     el.hidden = false;
     el.setAttribute('data-open', '1');
+    updateFindBtn();   // v21: 모달이 열리면 [찾기] 숨김
   }
   function markModalClosed(el) {
     // v10: 사진 모달이 어떤 경로로든 숨겨지면 카메라 트랙을 즉시 전부 정지
@@ -1839,12 +1865,28 @@
     el.hidden = true;
     el.setAttribute('data-open', '0');
     el._openedAt = 0;
+    if (el === photoModal) { resetPhotoThumb(); draw(); }   // v21: 썸네일 정리 + 사진 부족 점 즉시 갱신
+    updateFindBtn();   // v21: 모달이 닫히면 [찾기] 다시 표시
+  }
+  // v21: 모든 모달이 닫혀 있고 PDF가 열려 있을 때만 [찾기] 버튼 표시
+  function anyModalOpen() {
+    var list = [textModal, numberModal, saveModal, infoModal, dupSymbolModal, photoModal, photoResetModal,
+      wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, searchModal, photoWarnModal];
+    for (var i = 0; i < list.length; i++) { if (list[i] && !list[i].hidden) return true; }
+    return false;
+  }
+  function updateFindBtn() {
+    if (!findBtn) return;
+    var pinLocked = pinLock && !pinLock.hidden;
+    findBtn.hidden = !(pdfJsDoc && pageW && !worklogOpen && !pinLocked && !anyModalOpen());
   }
   function modalClickAllowed(el) {
     if (!el || el.hidden) return false;
     return performance.now() - (el._openedAt || 0) > MODAL_CLICK_GUARD_MS;
   }
   function closeTopModal() {
+    if (searchModal && !searchModal.hidden) { closeSearchModal(); return true; }
+    if (photoWarnModal && !photoWarnModal.hidden) { cancelPhotoWarn(); return true; }
     if (!dupSymbolModal.hidden) { closeDupModal(false); return true; }
     if (photoResetModal && !photoResetModal.hidden) { closePhotoResetConfirm(); return true; }
     if (!photoModal.hidden) { closePhotoModal(); return true; }
@@ -2494,6 +2536,10 @@
         fovScale: res.fovScale, videoW: res.videoW, videoH: res.videoH,
         icMode: res.icMode || '', icSettings: res.icSettings || null
       };
+      // v21 #4: 방금 찍은 사진 2초 썸네일 미리보기 (뷰파인더 왼쪽 위)
+      if (photoModal && !photoModal.hidden) showPhotoThumb(res.blob, fname);
+      // v21 #5: 사진 장수가 바뀌었으니 도면 빨간 점(사진 부족)도 바로 다시 그린다
+      draw();
       // 촬영 즉시 다운로드 — 확인창 없음, 크롬을 떠나지 않음
       var url = URL.createObjectURL(res.blob);
       var a = document.createElement('a');
@@ -2584,13 +2630,18 @@
     savePhotoCounts();
     updatePhotoModal();
     closePhotoResetConfirm();
+    draw();   // v21: 0장으로 돌아갔으니 도면 빨간 점(사진 부족) 다시 표시
     toast(house + ' 사진 개수 초기화 완료');
   }
-  function openPhotoModal() {
+  function openPhotoModal(targetHouse) {
     loadPhotoCounts();
     photoCloseAfterShot = false;
     if (photoResetModal && !photoResetModal.hidden) closePhotoResetConfirm();
-    photoHouseInput.value = (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
+    // v21: 사진 부족 확인창의 [사진 찍기] 로 열면 그 이전 번호(targetHouse)를 대상으로 한다
+    var th = (typeof targetHouse === 'string' && targetHouse.trim() !== '') ? targetHouse.trim()
+      : (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
+    photoHouseInput.value = th;
+    resetPhotoThumb();
     photoLensRequest = null;
     photoLensList = []; photoLensWide = null; photoLensMain = null; photoLensActive = '1';
     photoPendingZoom = null;
@@ -2606,6 +2657,7 @@
     // v18: 촬영 저장 중이면 카메라 정지를 저장 완료까지 미룬다
     if (photoShotBusy) photoCloseAfterShot = true;
     else stopPhotoCamera();
+    resetPhotoThumb();
     if (photoModal && !photoModal.hidden) markModalClosed(photoModal);
     photoPendingZoom = null;
   }
@@ -3039,7 +3091,7 @@
     if (tool === 'numbering') {
       // 캔버스 탭의 호환 click 이 방금 뜬 모달을 바로 누르지 않도록 조금 늦게 연다
       if (numbering.base == null) { openModalLater(function () { openNumberModal(false); }); return; }
-      placeNumber(p);
+      maybePlaceNumberChecked(p);   // v21 #2: 이전 번호 사진이 2장 미만이면 확인창 먼저
     } else if (tool === 'symbol') {
       var sym = Symbols.SYMBOLS[currentSymbol];
       if (lastStampedSymbolId === sym.id) {
@@ -3298,6 +3350,7 @@
   function onDown(e) {
     if (!pdfJsDoc || busyCount > 0) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (searchJumpAnim) cancelNumberJump();   // v21: 이동 중 손가락이 닿으면 애니메이션 중단
     if (e.cancelable) e.preventDefault();
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
     var pos = localXY(e);
@@ -4353,7 +4406,11 @@
     }
   }
   function wlEndPress() {
-    if (wlPress) { if (wlPress.timer) clearTimeout(wlPress.timer); wlPress = null; }
+    if (wlPress) {
+      if (wlPress.timer) clearTimeout(wlPress.timer);
+      if (wlPress.inp) { try { wlPress.inp.readOnly = false; } catch (e) {} }
+      wlPress = null;
+    }
   }
   function wlEndRowPress() {
     if (wlRowPress) { if (wlRowPress.timer) clearTimeout(wlRowPress.timer); wlRowPress = null; }
@@ -4387,6 +4444,24 @@
     var td = cell.td;
     var isDone = td.classList.contains('wl-done');
     var isSerial = cell.key === 'serial';
+    if (isSerial && !wlCopy) {
+      // v21 #1A: 일련번호(세대) 열 머리글을 0.45초 꾹 누르면 작업일보를 닫고 도면의 그 번호로 바로 이동
+      e.preventDefault();
+      wlSuppressClickUntil = performance.now() + 700;
+      var hInp = td.querySelector('input.wl-input');
+      if (hInp) hInp.readOnly = true;   // 꾹 누르는 동안 입력칸 포커스·키보드 방지
+      var hp = { ci: cell.ci, key: 'serial', x: e.clientX, y: e.clientY, timer: null, longFired: false, td: td, inp: hInp, header: true };
+      hp.timer = setTimeout(function () {
+        if (wlPress !== hp) return;
+        hp.longFired = true; hp.timer = null; wlPress = null;
+        if (hp.inp) { try { hp.inp.readOnly = false; } catch (e) {} }
+        wlSuppressClickUntil = performance.now() + 800;
+        vibrate(14);
+        wlHeaderJump(hp.ci);
+      }, WL_HEADER_HOLD_MS);
+      wlPress = hp;
+      return;
+    }
     if (wlCopy) {
       e.preventDefault();
       wlSuppressClickUntil = performance.now() + 500;
@@ -4421,7 +4496,17 @@
     wlPress = null;
     if (press.timer) clearTimeout(press.timer);
     if (press.longFired) return;
-    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) return;
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) {
+      if (press.inp) { try { press.inp.readOnly = false; } catch (err) {} }
+      return;
+    }
+    if (press.header) {
+      // v21: 짧게 탭하면 기존처럼 일련번호 칸 편집
+      if (press.inp) { try { press.inp.readOnly = false; } catch (err) {} }
+      wlOpenEditForCell(press.ci, 'serial');
+      wlSuppressClickUntil = performance.now() + 500;
+      return;
+    }
     if (wlCopy) {
       wlHandleCopyTap(press.ci, press.key);
       wlSuppressClickUntil = performance.now() + 500;
@@ -4877,6 +4962,14 @@
       var label = row.csvLabel || row.label;
       lines.push([label].concat(cols.map(function (col, ci) { return wlCsvValue(row, col, ci); })));
     });
+    // v21 #3: 사진 번호 — 전경사진 / 정화조사진 (파일명에서 .jpg 를 뺀 이름, 여러 장이면 ', '로 나열)
+    loadPhotoCounts();
+    lines.push(['전경사진'].concat(cols.map(function (col, ci) {
+      return photoFileNameList(String(col.serial || wlAutoSerial(ci) || '').trim(), 'A');
+    })));
+    lines.push(['정화조사진'].concat(cols.map(function (col, ci) {
+      return photoFileNameList(String(col.serial || wlAutoSerial(ci) || '').trim(), 'B');
+    })));
     return lines.map(function (row) { return row.map(wlCsvQuote).join(','); }).join('\r\n') + '\r\n';
   }
   function downloadWorklogCsv() {
@@ -5063,6 +5156,15 @@
       worklogBtn.classList.remove('on');
       draw();
     }
+    updateFindBtn();   // v21: 작업일보가 열리면 [찾기] 숨김, 닫히면 다시 표시
+  }
+  // v21 #1A: 작업일보 세대(일련번호) 열 머리글 꾹 → 작업일보 닫고 도면의 그 번호로 이동
+  function wlHeaderJump(ci) {
+    var text = '';
+    if (wl && wl.cols && wl.cols[ci]) text = String(wl.cols[ci].serial || wlAutoSerial(ci) || '').trim();
+    if (!text) return;
+    setWorklogOpen(false);
+    jumpToNumber(text);
   }
   worklogBtn.addEventListener('click', function () { setWorklogOpen(!worklogOpen); });
 
@@ -5252,6 +5354,7 @@
         pinLock.hidden = true;
         pinLock.style.display = 'none';
         try { pinInput.blur(); } catch (e) {}
+        updateFindBtn();
         vibrate(12);
       } else {
         pinError.hidden = false;
@@ -5271,10 +5374,402 @@
   pinInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); submitPin(); } });
   pinOk.addEventListener('click', function (e) { e.preventDefault(); submitPin(); });
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // v21 #1: 번호 검색 → 도면 바로 이동 (찾기 버튼 / 작업일보 머리글 꾹)
+  // ══════════════════════════════════════════════════════════════════════════
+  var WL_HEADER_HOLD_MS = 450;         // 작업일보 세대 열 머리글 꾹 누르기 (ms)
+  var SEARCH_PULSE_MS = 2500;          // 빨간 펄스 링 표시 시간 (ms)
+  var SEARCH_READABLE_TEXT_PX = 13;    // 번호 글자가 이보다 작으면 확대해서 이동 (CSS px)
+  var SEARCH_COMFORT_TEXT_PX = 18;     // 확대해서 갈 때의 번호 글자 크기 (CSS px)
+  var SEARCH_JUMP_MS = 320;            // 화면 이동 애니메이션 (ms)
+  var searchMatches = [];              // 현재 입력과 일치하는 번호 주석들
+  var searchSelUid = null;             // 선택된(칩) 번호 uid
+  var searchPulse = null;              // { uid, text, page, x, y, start, until }
+  var searchPulseRaf = 0;
+  var searchPulseDraws = 0;            // 테스트용: 링을 실제로 그린 횟수
+  var searchLastJump = null;           // 테스트용: 마지막 이동 정보
+  var searchJumpAnim = null;           // 진행 중인 이동 애니메이션 { raf, ann }
+
+  function normalizeNumberQuery(q) { return String(q == null ? '' : q).trim().toUpperCase(); }
+  function numberSearchMatches(a, q) {
+    q = normalizeNumberQuery(q);
+    if (!q || !a || a.type !== 'number' || !a.text) return false;
+    var t = normalizeNumberQuery(a.text);
+    if (t === q) return true;
+    if (/^[0-9]+$/.test(q)) {
+      var n = parseInt(q, 10);
+      if (typeof a.num === 'number' && a.num === n) return true;
+      var m = t.match(/([0-9]+)$/);
+      return !!(m && parseInt(m[1], 10) === n);
+    }
+    // HT-17 처럼 자릿수가 달라도 머리말·번호가 같으면 일치 (대소문자 무시)
+    var mq = q.match(/^(.*?)([0-9]+)$/), mt = t.match(/^(.*?)([0-9]+)$/);
+    if (mq && mt && mq[1] === mt[1] && parseInt(mq[2], 10) === parseInt(mt[2], 10)) return true;
+    return false;
+  }
+  function findSearchMatches(q) {
+    var out = [];
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (numberSearchMatches(a, q)) out.push(a);
+    }
+    out.sort(function (x, y) { return (x.page === pageNum ? 0 : 1) - (y.page === pageNum ? 0 : 1); });
+    return out;
+  }
+  function searchChipLabel(a) {
+    return a.sheetLabel ? (a.text + ' · ' + a.sheetLabel) : String(a.text);
+  }
+  function updateSearchModalUI() {
+    var q = searchInput ? searchInput.value : '';
+    searchMatches = q.trim() ? findSearchMatches(q) : [];
+    var still = false;
+    for (var i = 0; i < searchMatches.length; i++) if (searchMatches[i].uid === searchSelUid) still = true;
+    if (!still) searchSelUid = searchMatches.length ? searchMatches[0].uid : null;
+    if (searchChips) {
+      searchChips.innerHTML = '';
+      searchChips.hidden = searchMatches.length === 0;
+      searchMatches.slice(0, 6).forEach(function (a) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'search-chip' + (a.uid === searchSelUid ? ' on' : '');
+        b.dataset.uid = a.uid;
+        b.textContent = searchChipLabel(a);
+        b.addEventListener('click', function () {
+          searchSelUid = a.uid;
+          updateSearchModalUI();
+          vibrate(8);
+        });
+        searchChips.appendChild(b);
+      });
+    }
+    if (searchHint) {
+      if (!q.trim()) searchHint.textContent = '번호를 입력하면 도면에서 찾아 이동합니다';
+      else if (!searchMatches.length) searchHint.textContent = '일치하는 번호가 없어요';
+      else searchHint.textContent = '번호를 고르고 [이동]을 누르세요';
+    }
+    if (searchGo) searchGo.disabled = !searchSelUid;
+  }
+  function openSearchModal() {
+    if (!pdfJsDoc || !searchModal) return;
+    clearPointers();
+    searchInput.value = '';
+    searchSelUid = null;
+    searchMatches = [];
+    updateSearchModalUI();
+    markModalOpen(searchModal);
+    // 자동 포커스 없음 — 입력칸을 직접 탭할 때만 키보드가 올라온다 (v10 방식 유지)
+    try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
+  }
+  function closeSearchModal() {
+    if (searchModal && !searchModal.hidden) markModalClosed(searchModal);
+    searchMatches = []; searchSelUid = null;
+  }
+  function searchSelectedAnn() {
+    if (searchSelUid) { var a = findAnnByUid(searchSelUid); if (a) return a; }
+    return searchMatches.length ? searchMatches[0] : null;
+  }
+  function gotoSearchTarget() {
+    if (!modalClickAllowed(searchModal)) return;
+    var a = searchSelectedAnn();
+    if (!a) { toast('일치하는 번호가 없어요'); return; }
+    closeSearchModal();
+    jumpToNumberAnn(a);
+  }
+  function findNumberAnnByText(text) {
+    var q = normalizeNumberQuery(text);
+    if (!q) return null;
+    var other = null;
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (a.type !== 'number' || !a.text) continue;
+      if (normalizeNumberQuery(a.text) !== q) continue;
+      if (a.page === pageNum) return a;
+      if (!other) other = a;
+    }
+    return other;
+  }
+  // 작업일보 머리글 꾹 등 — 번호 글자로 바로 이동
+  function jumpToNumber(text) {
+    var a = findNumberAnnByText(text);
+    if (!a) { toast(String(text == null ? '' : text) + ' 번호를 찾을 수 없어요'); return false; }
+    jumpToNumberAnn(a);
+    return true;
+  }
+  function searchTargetScale() {
+    var floor = SEARCH_READABLE_TEXT_PX / NUMBER_STYLE.size;
+    if (view.scale >= floor) return view.scale;   // 이미 읽을 만큼 확대돼 있으면 배율은 그대로 둔다
+    return clamp(SEARCH_COMFORT_TEXT_PX / NUMBER_STYLE.size, minScale(), maxScale());
+  }
+  function jumpToNumberAnn(a) {
+    if (!a) return;
+    if (a.page !== pageNum) {
+      // 다른 쪽의 번호면 그 쪽을 먼저 연 다음 같은 이동을 한다
+      pageNum = a.page;
+      if (pageSelect) pageSelect.value = String(pageNum);
+      loadPage(pageNum).then(function () { draw(); startNumberJump(a); });
+      return;
+    }
+    startNumberJump(a);
+  }
+  function cancelNumberJump() {
+    if (searchJumpAnim) { cancelAnimationFrame(searchJumpAnim.raf); searchJumpAnim = null; }
+  }
+  function startNumberJump(a) {
+    cancelNumberJump();
+    var s = cssSize();
+    if (!s.w || !s.h) return;
+    var from = { scale: view.scale, tx: view.tx, ty: view.ty };
+    var sc = searchTargetScale();
+    var toTx = s.w / 2 - a.x * sc, toTy = s.h / 2 - a.y * sc;
+    var pw = pageW * sc, ph = pageH * sc;
+    if (pw <= s.w) toTx = (s.w - pw) / 2; else toTx = clamp(toTx, s.w - pw, 0);
+    if (ph <= s.h) toTy = (s.h - ph) / 2; else toTy = clamp(toTy, s.h - ph, 0);
+    searchLastJump = { text: a.text, uid: a.uid, page: a.page, scaleBefore: from.scale, scaleAfter: sc, at: performance.now() };
+    var t0 = performance.now();
+    var anim = { raf: 0, ann: a };
+    searchJumpAnim = anim;
+    function step(now) {
+      if (searchJumpAnim !== anim) return;
+      var p = Math.min(1, (now - t0) / SEARCH_JUMP_MS);
+      var e = 1 - Math.pow(1 - p, 3);
+      view.scale = from.scale + (sc - from.scale) * e;
+      view.tx = from.tx + (toTx - from.tx) * e;
+      view.ty = from.ty + (toTy - from.ty) * e;
+      draw();
+      if (p < 1) { anim.raf = requestAnimationFrame(step); return; }
+      searchJumpAnim = null;
+      onViewChanged();
+      saveViewSoon();
+      startSearchPulse(a);
+      toast(a.text + ' 위치로 이동했어요');
+    }
+    anim.raf = requestAnimationFrame(step);
+  }
+  function startSearchPulse(a) {
+    if (!a) return;
+    var now = performance.now();
+    searchPulse = { uid: a.uid, text: a.text, page: a.page, x: a.x, y: a.y, start: now, until: now + SEARCH_PULSE_MS };
+    if (searchPulseRaf) { cancelAnimationFrame(searchPulseRaf); searchPulseRaf = 0; }
+    var last = 0;
+    function tick(now2) {
+      searchPulseRaf = 0;
+      if (!searchPulse) return;
+      if (performance.now() >= searchPulse.until) { searchPulse = null; draw(); return; }
+      // ~30fps 로만 다시 그린다 (전체 draw 부담 줄임)
+      if (!last || now2 - last >= 30) { last = now2; draw(); }
+      searchPulseRaf = requestAnimationFrame(tick);
+    }
+    draw();
+    searchPulseRaf = requestAnimationFrame(tick);
+  }
+  // 빨간 펄스 링 — 화면 오버레이 전용 (PDF·DXF 저장에 넣지 않는다)
+  function drawSearchPulse(ctx) {
+    if (!searchPulse) return;
+    var a = searchPulse.uid ? findAnnByUid(searchPulse.uid) : null;
+    if (a && a.page !== searchPulse.page) return;
+    var px = a ? a.x : searchPulse.x, py = a ? a.y : searchPulse.y;
+    var b = a ? getNumberBox(a) : { x: px - 2, y: py - 1, w: 4, h: 2 };
+    var sc = view.scale || 1;
+    var now = performance.now();
+    var base = Math.max(b.w, b.h) * 0.9 + 7 / sc;
+    var ph = ((now - searchPulse.start) % 850) / 850;
+    ctx.save();
+    var rOut = base + (10 / sc) * ph;
+    ctx.beginPath();
+    ctx.arc(px, py, rOut, 0, Math.PI * 2);
+    ctx.lineWidth = 2.6 / sc;
+    ctx.strokeStyle = 'rgba(239, 68, 68, ' + (0.75 * (1 - ph)).toFixed(3) + ')';
+    ctx.stroke();
+    var rIn = base * (1 + 0.08 * Math.sin(ph * Math.PI * 2));
+    ctx.beginPath();
+    ctx.arc(px, py, rIn, 0, Math.PI * 2);
+    ctx.lineWidth = 3.2 / sc;
+    ctx.strokeStyle = 'rgba(239, 68, 68, ' + (0.95 - 0.35 * ph).toFixed(3) + ')';
+    ctx.stroke();
+    ctx.restore();
+    searchPulseDraws++;
+  }
+  if (findBtn) findBtn.addEventListener('click', function () { openSearchModal(); });
+  if (searchInput) searchInput.addEventListener('input', updateSearchModalUI);
+  if (searchInput) searchInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); if (searchGo && !searchGo.disabled) searchGo.click(); }
+  });
+  if (searchCancel) searchCancel.addEventListener('click', function () { if (!modalClickAllowed(searchModal)) return; closeSearchModal(); });
+  if (searchGo) searchGo.addEventListener('click', gotoSearchTarget);
+  if (searchModal) searchModal.addEventListener('click', function (e) { if (e.target === searchModal && modalClickAllowed(searchModal)) closeSearchModal(); });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // v21 #2: 다음 번호를 찍기 전, 이전 번호 사진이 2장 미만이면 확인창
+  // ══════════════════════════════════════════════════════════════════════════
+  var pendingNumberPlace = null;   // { p:{x,y}, prev:'HT-003' }
+  function photoWarnBody(prev) {
+    var c = photoCountFor(prev);
+    if (c.total === 0) return prev + ' 사진이 0장입니다.';
+    return prev + ' 사진이 ' + c.total + '장입니다. (전경 ' + c.A + ' · 정화조 ' + c.B + ')';
+  }
+  function maybePlaceNumberChecked(p) {
+    loadPhotoCounts();
+    var prev = numbering.lastPlaced;
+    if (prev == null || prev === '') { placeNumber(p); return; }
+    var c = photoCountFor(prev);
+    if (c.total >= PHOTO_SHORT_MIN) { placeNumber(p); return; }
+    pendingNumberPlace = { p: { x: p.x, y: p.y }, prev: String(prev) };
+    openModalLater(function () { openPhotoWarnModal(); });
+  }
+  function openPhotoWarnModal() {
+    if (!pendingNumberPlace || !photoWarnModal) return;
+    clearPointers();
+    photoWarnMsg.textContent = photoWarnBody(pendingNumberPlace.prev);
+    markModalOpen(photoWarnModal);
+  }
+  function closePhotoWarnModal() {
+    if (photoWarnModal && !photoWarnModal.hidden) markModalClosed(photoWarnModal);
+  }
+  function cancelPhotoWarn() {
+    pendingNumberPlace = null;
+    closePhotoWarnModal();
+  }
+  function shootPrevFromWarn() {
+    var prev = pendingNumberPlace ? pendingNumberPlace.prev : null;
+    pendingNumberPlace = null;
+    closePhotoWarnModal();
+    if (prev != null) openPhotoModal(prev);   // 이전 번호(HT-003)를 대상으로 사진 촬영 창
+  }
+  function continuePhotoWarn() {
+    var pend = pendingNumberPlace;
+    pendingNumberPlace = null;
+    closePhotoWarnModal();
+    if (pend && pend.p) placeNumber(pend.p);   // 탭한 그 좌표에 다음 번호를 찍는다
+  }
+  if (photoWarnCancel) photoWarnCancel.addEventListener('click', function () { if (!modalClickAllowed(photoWarnModal)) return; cancelPhotoWarn(); });
+  if (photoWarnShoot) photoWarnShoot.addEventListener('click', function () { if (!modalClickAllowed(photoWarnModal)) return; shootPrevFromWarn(); });
+  if (photoWarnGo) photoWarnGo.addEventListener('click', function () { if (!modalClickAllowed(photoWarnModal)) return; continuePhotoWarn(); });
+  if (photoWarnModal) photoWarnModal.addEventListener('click', function (e) { if (e.target === photoWarnModal && modalClickAllowed(photoWarnModal)) cancelPhotoWarn(); });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // v21 #3: CSV 사진 번호 (전경사진 / 정화조사진)
+  // ══════════════════════════════════════════════════════════════════════════
+  function photoFileNameList(house, kind) {
+    if (!house) return '';
+    var c = photoCountFor(house);
+    var n = kind === 'A' ? c.A : c.B;
+    var names = [];
+    for (var i = 1; i <= n; i++) names.push(house + '-' + kind + (i > 1 ? String(i) : ''));
+    return names.join(', ');
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // v21 #4: 방금 찍은 사진 2초 썸네일 미리보기
+  // ══════════════════════════════════════════════════════════════════════════
+  var PHOTO_THUMB_SHOW_MS = 2000;
+  var PHOTO_THUMB_FADE_MS = 300;
+  var photoThumbTimer = null;
+  var photoThumbHideTimer = null;
+  var photoThumbUrl = null;
+  var photoThumbRevoked = 0;   // 테스트용: URL.revokeObjectURL 호출 횟수
+  function resetPhotoThumb() {
+    if (photoThumbTimer) { clearTimeout(photoThumbTimer); photoThumbTimer = null; }
+    if (photoThumbHideTimer) { clearTimeout(photoThumbHideTimer); photoThumbHideTimer = null; }
+    if (photoThumbUrl) { try { URL.revokeObjectURL(photoThumbUrl); } catch (e) {} photoThumbUrl = null; photoThumbRevoked++; }
+    if (photoThumb) { photoThumb.hidden = true; photoThumb.classList.remove('out'); }
+    if (photoThumbImg) { try { photoThumbImg.removeAttribute('src'); } catch (e) {} }
+    if (photoThumbLabel) photoThumbLabel.textContent = '';
+  }
+  function showPhotoThumb(blob, fname) {
+    if (!photoThumb || !photoThumbImg || !blob) return;
+    if (photoThumbTimer) { clearTimeout(photoThumbTimer); photoThumbTimer = null; }
+    if (photoThumbHideTimer) { clearTimeout(photoThumbHideTimer); photoThumbHideTimer = null; }
+    if (photoThumbUrl) { try { URL.revokeObjectURL(photoThumbUrl); } catch (e) {} photoThumbUrl = null; photoThumbRevoked++; }
+    photoThumbUrl = URL.createObjectURL(blob);
+    photoThumbImg.src = photoThumbUrl;
+    photoThumbLabel.textContent = String(fname || '').replace(/\.jpg$/i, '');
+    photoThumb.classList.remove('out');
+    photoThumb.hidden = false;
+    photoThumbTimer = setTimeout(function () {
+      photoThumbTimer = null;
+      // 2.0초 표시 → 부드럽게 사라짐 → 사라진 뒤 object URL 해제 (누수 없음)
+      if (photoThumb && !photoThumb.hidden) photoThumb.classList.add('out');
+      photoThumbHideTimer = setTimeout(function () {
+        photoThumbHideTimer = null;
+        if (photoThumb) { photoThumb.hidden = true; photoThumb.classList.remove('out'); }
+        if (photoThumbImg) { try { photoThumbImg.removeAttribute('src'); } catch (e) {} }
+        if (photoThumbUrl) { try { URL.revokeObjectURL(photoThumbUrl); } catch (e) {} photoThumbUrl = null; photoThumbRevoked++; }
+      }, PHOTO_THUMB_FADE_MS);
+    }, PHOTO_THUMB_SHOW_MS);
+  }
+  function getPhotoThumbState() {
+    var opacity = null;
+    try { opacity = photoThumb ? parseFloat(getComputedStyle(photoThumb).opacity) : null; } catch (e) {}
+    var src = photoThumbImg ? (photoThumbImg.getAttribute('src') || '') : '';
+    return {
+      hidden: photoThumb ? photoThumb.hidden : true,
+      out: photoThumb ? photoThumb.classList.contains('out') : false,
+      opacity: opacity,
+      src: src,
+      hasBlobUrl: src.indexOf('blob:') === 0,
+      label: photoThumbLabel ? photoThumbLabel.textContent : '',
+      imgLoaded: !!(photoThumbImg && photoThumbImg.complete && photoThumbImg.naturalWidth > 0),
+      revokedCount: photoThumbRevoked,
+      urlAlive: !!photoThumbUrl
+    };
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // v21 #5: 도면 번호 옆 사진 부족(<2장) 빨간 점 — 화면 오버레이 전용
+  // ══════════════════════════════════════════════════════════════════════════
+  var PHOTO_SHORT_MIN = 2;          // 이 장수 미만이면 사진 부족
+  var PHOTO_DOT_R_CSS = 4;          // 빨간 점 반지름 (CSS px)
+  var PHOTO_DOT_HALO_CSS = 1.5;     // 바깥 흰 테두리 두께 (CSS px)
+  var photoDotDraws = 0;            // 테스트용: 실제로 점을 그린 횟수
+  function photoCountFor(house) {
+    var c = photoCounts[String(house == null ? '' : house)];
+    var a = c ? (parseInt(c.A, 10) || 0) : 0;
+    var b = c ? (parseInt(c.B, 10) || 0) : 0;
+    return { A: a, B: b, total: a + b };
+  }
+  function numberNeedsPhotoDot(a) {
+    if (!a || a.type !== 'number' || !a.text) return false;
+    return photoCountFor(a.text).total < PHOTO_SHORT_MIN;
+  }
+  function photoDotGeom(a) {
+    var sc = view.scale || 1;
+    var b = getNumberBox(a);
+    var r = PHOTO_DOT_R_CSS / sc;
+    var halo = PHOTO_DOT_HALO_CSS / sc;
+    return { cx: b.x + b.w + r * 1.15 + halo, cy: b.y - r * 0.15, r: r, halo: halo, box: b };
+  }
+  function drawPhotoShortDot(ctx, a) {
+    if (!numberNeedsPhotoDot(a)) return;
+    var g = photoDotGeom(a);
+    ctx.save();
+    // 흰 테두리(바깥 원) → 빨간 점 — 복잡한 CAD 선 위에서도 또렷하게
+    ctx.beginPath(); ctx.arc(g.cx, g.cy, g.r + g.halo, 0, Math.PI * 2);
+    ctx.fillStyle = '#FFFFFF'; ctx.fill();
+    ctx.beginPath(); ctx.arc(g.cx, g.cy, g.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#EF4444'; ctx.fill();
+    ctx.restore();
+    photoDotDraws++;
+  }
+  function getPhotoDotInfo() {
+    var out = [];
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (a.type !== 'number') continue;
+      if (a.page !== pageNum) continue;
+      var c = photoCountFor(a.text);
+      var g = photoDotGeom(a);
+      var css = pageToCss(g.cx, g.cy);
+      out.push({ text: a.text, A: c.A, B: c.B, total: c.total, needs: c.total < PHOTO_SHORT_MIN,
+        xCss: css.x, yCss: css.y, rCss: PHOTO_DOT_R_CSS, halo: PHOTO_DOT_HALO_CSS });
+    }
+    return out;
+  }
+
   // ── 초기화 ─────────────────────────────────────────────────────────────
   document.documentElement.dataset.theme = 'light';
   initPinLock();
   loadNumberCfg();
+  loadPhotoCounts();   // v21: 사진 부족 빨간 점·CSV 사진번호를 위해 시작 시 한 번 읽는다
   loadWorklog();
   buildTray();
   buildTextPresets();
@@ -5283,6 +5778,7 @@
   updatePenMenu();
   updateVertexBar();
   draw();
+  updateFindBtn();
   restoreLastPdf();
 
   // 서비스 워커 (오프라인)
@@ -5438,6 +5934,48 @@
     photoPreviewMatchScale: photoPreviewMatchScale,
     getSheetBoxes: function () { return JSON.parse(JSON.stringify(sheetBoxes)); },
     getWlCopy: function () { return wlCopy ? { ci: wlCopy.ci, key: wlCopy.key, val: wlCopy.val } : null; },
+    // v21 테스트/디버그용 읽기 전용 상태
+    getSearchState: function () {
+      var pulse = null;
+      if (searchPulse) {
+        var pa = searchPulse.uid ? findAnnByUid(searchPulse.uid) : null;
+        var pxx = pa ? pa.x : searchPulse.x, pyy = pa ? pa.y : searchPulse.y;
+        var pbox = pa ? getNumberBox(pa) : { x: pxx - 2, y: pyy - 1, w: 4, h: 2 };
+        var pcss = pageToCss(pxx, pyy);
+        pulse = { active: true, text: searchPulse.text, uid: searchPulse.uid, page: searchPulse.page,
+          xCss: pcss.x, yCss: pcss.y, remainingMs: Math.max(0, searchPulse.until - performance.now()),
+          baseRadiusCss: Math.max(pbox.w, pbox.h) * 0.9 * view.scale + 7 };
+      }
+      return {
+        modalOpen: searchModal ? !searchModal.hidden : false,
+        inputValue: searchInput ? searchInput.value : '',
+        matches: searchMatches.map(function (a) { return { text: a.text, uid: a.uid, sheetLabel: a.sheetLabel || '', chip: searchChipLabel(a), num: a.num }; }),
+        selectedUid: searchSelUid,
+        selectedText: (function () { var a = searchSelectedAnn(); return a ? a.text : null; })(),
+        goDisabled: searchGo ? !!searchGo.disabled : null,
+        hint: searchHint ? searchHint.textContent : '',
+        pulse: pulse,
+        pulseDraws: searchPulseDraws,
+        animating: !!searchJumpAnim,
+        lastJump: searchLastJump ? JSON.parse(JSON.stringify(searchLastJump)) : null,
+        findBtnHidden: findBtn ? !!findBtn.hidden : null
+      };
+    },
+    getPhotoWarnState: function () {
+      return {
+        open: photoWarnModal ? !photoWarnModal.hidden : false,
+        msg: photoWarnMsg ? photoWarnMsg.textContent : '',
+        pending: pendingNumberPlace ? JSON.parse(JSON.stringify(pendingNumberPlace)) : null,
+        buttons: [photoWarnCancel, photoWarnShoot, photoWarnGo].map(function (b) { return b ? b.textContent.trim() : null; })
+      };
+    },
+    getPhotoThumbState: getPhotoThumbState,
+    getPhotoDotInfo: getPhotoDotInfo,
+    getPhotoDotDraws: function () { return photoDotDraws; },
+    getPhotoCounts: function () { return JSON.parse(JSON.stringify(photoCounts)); },
+    photoFileNameList: photoFileNameList,
+    loadPhotoCounts: loadPhotoCounts,
+    jumpToNumber: jumpToNumber,
     getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
     buildWorklogCsv: buildWorklogCsv,
     setWorklogOpen: setWorklogOpen,
