@@ -643,22 +643,26 @@ button, select, textarea, input { font-family: inherit; }
   object-fit: cover; object-position: center; transform-origin: center center;
   display: block; background: #0F172A; will-change: transform;
 }
-/* v11: 라이브 줌 배지(왼쪽 아래) + 0.5x/1x 렌즈 토글(오른쪽 아래) */
+/* v11: 라이브 줌 배지(왼쪽 아래) + 렌즈/배율 버튼(오른쪽 아래) */
 .photo-zoom-badge {
   position: absolute; left: 8px; bottom: 8px; z-index: 3;
   padding: 3px 8px; border-radius: 999px; background: rgba(15, 23, 42, .72); color: #F8FAFC;
   font-size: 12px; font-weight: 800; letter-spacing: .2px; font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
+/* v20: [0.5x | 1x | 2x | 3x] 원탭 배율 버튼 — 어두운 반투명 한 줄 알약, 흰 알약이 현재 배율 */
 .photo-lens-toggle {
-  position: absolute; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 4px;
-  padding: 3px; border-radius: 999px; background: rgba(15, 23, 42, .72);
+  position: absolute; right: 8px; bottom: 8px; z-index: 3; display: flex; gap: 2px;
+  padding: 3px; border-radius: 999px; background: rgba(15, 23, 42, .78);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .28);
 }
 .photo-lens-btn {
-  min-width: 42px; height: 26px; padding: 0 8px; border: 0; border-radius: 999px;
+  min-width: 40px; height: 28px; padding: 0 6px; border: 0; border-radius: 999px;
   background: transparent; color: #CBD5E1; font-size: 12px; font-weight: 800; cursor: pointer;
-  line-height: 1;
+  line-height: 1; letter-spacing: -.1px; font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
 }
+.photo-lens-btn[hidden] { display: none; }
 .photo-lens-btn.on { background: #F8FAFC; color: #0F172A; }
 .photo-cam-msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

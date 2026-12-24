@@ -166,6 +166,8 @@
   var photoLensToggle = $('#photoLensToggle');
   var photoLens05 = $('#photoLens05');
   var photoLens1 = $('#photoLens1');
+  var photoLens2 = $('#photoLens2');
+  var photoLens3 = $('#photoLens3');
   var numPrefixEnabled = $('#numPrefixEnabled');
   var numPrefixInput = $('#numPrefixInput');
   var numUnitHundred = $('#numUnitHundred');
@@ -1991,6 +1993,9 @@
   var photoLensMain = null;         // 1x 기본 장치
   var photoLensActive = '1';        // '1' | '0.5'
   var photoLensRequest = null;      // 다음 startPhotoCamera에서 요청할 deviceId
+  var PHOTO_ZOOM_PRESETS = [1, 2, 3];   // v20: 원탭 배율 버튼 1x/2x/3x(디지털·하드웨어 공통)
+  var PHOTO_ZOOM_PRESET_TOL = 0.08;     // v20: 핀치로 멀쩡히 1/2/3 근처에 오면 해당 버튼을 활성으로 본다
+  var photoPendingZoom = null;          // v20: 0.5x → 1x/2x/3x 전환처럼 새 스트림이 준비된 뒤 적용할 배율
   var photoLastCapture = null;
   function loadPhotoCounts() {
     try {
@@ -2046,12 +2051,31 @@
     if (photoZoomMode === 'hardware' && photoZoomHw) return { min: photoZoomHw.min, max: photoZoomHw.max };
     return { min: 1, max: PHOTO_ZOOM_DIGITAL_MAX };
   }
+  function photoZoomBadgeText() {
+    // v20: 초광각(0.5x 렌즈) 위에서는 실효 배율을 보여준다 — 0.5x 렌즈 · 줌 1.0 = '0.5x'
+    if (photoLensActive === '0.5') return (photoZoom * 0.5).toFixed(1) + 'x';
+    return photoZoom.toFixed(1) + 'x';
+  }
+  function photoActivePreset() {
+    // v20: 현재 배율에 해당하는 버튼 값 ('0.5' | '1' | '2' | '3' | '')
+    if (photoLensActive === '0.5') return Math.abs(photoZoom - 1) <= 0.0001 ? '0.5' : '';
+    for (var i = 0; i < PHOTO_ZOOM_PRESETS.length; i++) {
+      if (Math.abs(photoZoom - PHOTO_ZOOM_PRESETS[i]) <= PHOTO_ZOOM_PRESET_TOL) return String(PHOTO_ZOOM_PRESETS[i]);
+    }
+    return '';
+  }
   function updatePhotoZoomUI() {
-    if (photoZoomBadge) photoZoomBadge.textContent = photoZoom.toFixed(1) + 'x';
+    if (photoZoomBadge) photoZoomBadge.textContent = photoZoomBadgeText();
     if (photoLensToggle) {
-      photoLensToggle.hidden = !(photoLensList.length >= 2 && photoLensWide && photoLensMain);
-      if (photoLens05) photoLens05.classList.toggle('on', photoLensActive === '0.5');
-      if (photoLens1) photoLens1.classList.toggle('on', photoLensActive !== '0.5');
+      // v20: 후면 카메라가 있으면 항상 표시(1x/2x/3x), 0.5x 버튼만 초광각이 있을 때 보인다
+      photoLensToggle.hidden = !(photoLensMain && photoLensMain.deviceId);
+      var hasWide = !!(photoLensWide && photoLensMain && photoLensWide.deviceId);
+      if (photoLens05) photoLens05.hidden = !hasWide;
+      var act = photoActivePreset();
+      if (photoLens05) photoLens05.classList.toggle('on', act === '0.5');
+      if (photoLens1) photoLens1.classList.toggle('on', act === '1');
+      if (photoLens2) photoLens2.classList.toggle('on', act === '2');
+      if (photoLens3) photoLens3.classList.toggle('on', act === '3');
     }
   }
   function applyPhotoHwZoom(val) {
@@ -2153,8 +2177,41 @@
     if (photoLensActive === kind && photoStream) return;
     photoLensRequest = target.deviceId;
     photoLensActive = kind;
+    if (kind === '0.5') photoPendingZoom = null;
     updatePhotoZoomUI();
     startPhotoCamera();   // 기존 트랙은 stopPhotoCamera에서 먼저 정지
+  }
+  // v20: 원탭 배율 버튼 [0.5x | 1x | 2x | 3x]
+  function tapPhotoZoomPreset(kind) {
+    if (!photoModal || photoModal.hidden) return;
+    if (kind === '0.5') {
+      if (!photoLensWide || !photoLensWide.deviceId) return;
+      photoPendingZoom = null;
+      if (photoLensActive !== '0.5' || !photoStream) {
+        photoLensRequest = photoLensWide.deviceId;
+        photoLensActive = '0.5';
+        updatePhotoZoomUI();
+        startPhotoCamera();   // attach → setPhotoZoom(1) → 배지 '0.5x'
+      } else {
+        setPhotoZoom(1);      // 이미 초광각 → 배율만 0.5x(렌즈 1.0)로
+      }
+      return;
+    }
+    var z = parseFloat(kind);
+    if (!(z > 0)) return;
+    if (photoLensActive === '0.5') {
+      // 초광각에 있으면 메인 렌즈로 먼저 돌아가고, 새 스트림이 붙을 때 요청 배율을 적용한다
+      if (!photoLensMain || !photoLensMain.deviceId) return;
+      photoPendingZoom = z;
+      photoLensRequest = photoLensMain.deviceId;
+      photoLensActive = '1';
+      updatePhotoZoomUI();
+      startPhotoCamera();
+      return;
+    }
+    if (!photoStream) return;
+    photoPendingZoom = null;
+    setPhotoZoom(z);
   }
   function stopPhotoCamera() {
     photoStarting = false;
@@ -2209,11 +2266,13 @@
       }
       setPhotoCamMsg('');
       detectPhotoZoomSupport();
-      setPhotoZoom(1);
+      var pz = photoPendingZoom; photoPendingZoom = null;
+      setPhotoZoom(pz || 1);
       refreshPhotoLenses();
     }
     function fail(err) {
       photoStarting = false;
+      photoPendingZoom = null;
       if (photoModal.hidden) return;
       var name = err && err.name ? err.name : '';
       if (name === 'NotAllowedError' || name === 'SecurityError') setPhotoCamMsg('카메라 권한이 꺼져 있어요. 주소창의 사이트 설정에서 카메라를 허용해 주세요.');
@@ -2534,6 +2593,7 @@
     photoHouseInput.value = (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
     photoLensRequest = null;
     photoLensList = []; photoLensWide = null; photoLensMain = null; photoLensActive = '1';
+    photoPendingZoom = null;
     updatePhotoZoomUI();
     clearPointers();
     markModalOpen(photoModal);
@@ -2547,6 +2607,7 @@
     if (photoShotBusy) photoCloseAfterShot = true;
     else stopPhotoCamera();
     if (photoModal && !photoModal.hidden) markModalClosed(photoModal);
+    photoPendingZoom = null;
   }
   if (photoFlash) photoFlash.addEventListener('animationend', function () { try { photoFlash.classList.remove('on'); } catch (e) {} });  if (photoBtn) photoBtn.addEventListener('click', openPhotoModal);
   if (photoClose) photoClose.addEventListener('click', function () { if (!modalClickAllowed(photoModal)) return; closePhotoModal(); });
@@ -2559,8 +2620,10 @@
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
   if (photoABtn) photoABtn.addEventListener('click', function () { snapPhoto('A'); });
   if (photoBBtn) photoBBtn.addEventListener('click', function () { snapPhoto('B'); });
-  if (photoLens05) photoLens05.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); switchPhotoLens('0.5'); });
-  if (photoLens1) photoLens1.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); switchPhotoLens('1'); });
+  if (photoLens05) photoLens05.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); tapPhotoZoomPreset('0.5'); });
+  if (photoLens1) photoLens1.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); tapPhotoZoomPreset('1'); });
+  if (photoLens2) photoLens2.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); tapPhotoZoomPreset('2'); });
+  if (photoLens3) photoLens3.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); tapPhotoZoomPreset('3'); });
 
   // ── 히트 테스트 / 주석 조작 ────────────────────────────────────────────
   function distToSeg(px, py, ax, ay, bx, by) {
@@ -5352,6 +5415,11 @@
         lensCount: photoLensList.length,
         lensVisible: photoLensToggle ? !photoLensToggle.hidden : false,
         lensActive: photoLensActive,
+        zoomPreset: photoActivePreset(),
+        pendingZoom: photoPendingZoom,
+        presetButtons: photoLensToggle ? Array.prototype.map.call(photoLensToggle.querySelectorAll('button'), function (b) {
+          return { id: b.id, text: b.textContent.trim(), zoom: b.getAttribute('data-zoom'), on: b.classList.contains('on'), hidden: !!b.hidden };
+        }) : [],
         lensWide: photoLensWide ? { deviceId: photoLensWide.deviceId, label: photoLensWide.label } : null,
         lensMain: photoLensMain ? { deviceId: photoLensMain.deviceId, label: photoLensMain.label } : null,
         hwZoom: photoZoomHw ? { min: photoZoomHw.min, max: photoZoomHw.max, step: photoZoomHw.step } : null,

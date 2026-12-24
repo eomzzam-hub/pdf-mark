@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=19">
+<link rel="stylesheet" href="styles.css?v=20">
 </head>
 <body>
 <div id="app">
@@ -211,7 +211,7 @@
     </div>
   </div>
 
-  <!-- ■ 사진 촬영 모달 (v12: 화면 폭 꽉 차게 확대 · 정화조 -B · v11 4:3 가로 고정 뷰파인더 · 핀치줌 · 0.5x/1x 렌즈 · 미리보기=저장 1:1 크롭 · ImageCapture 고화질) -->
+  <!-- ■ 사진 촬영 모달 (v12: 화면 폭 꽉 차게 확대 · 정화조 -B · v11 4:3 가로 고정 뷰파인더 · 핀치줌 · v20 0.5x/1x/2x/3x 원탭 배율 버튼 · 미리보기=저장 1:1 크롭 · ImageCapture 고화질) -->
   <div id="photoModal" class="modal" hidden>
     <div class="modal-card photo-card">
       <div class="photo-head">
@@ -222,9 +222,12 @@
       <div id="photoCam" class="photo-cam">
         <video id="photoVideo" playsinline autoplay muted></video>
         <div id="photoZoomBadge" class="photo-zoom-badge">1.0x</div>
-        <div id="photoLensToggle" class="photo-lens-toggle" hidden>
-          <button type="button" id="photoLens05" class="photo-lens-btn" data-lens="0.5">0.5x</button>
-          <button type="button" id="photoLens1" class="photo-lens-btn on" data-lens="1">1x</button>
+        <!-- v20: 한 줄 원탭 배율 버튼 [0.5x | 1x | 2x | 3x] (0.5x 는 후면 초광각이 있을 때만) -->
+        <div id="photoLensToggle" class="photo-lens-toggle" role="group" aria-label="카메라 배율" hidden>
+          <button type="button" id="photoLens05" class="photo-lens-btn" data-zoom="0.5">0.5x</button>
+          <button type="button" id="photoLens1" class="photo-lens-btn on" data-zoom="1">1x</button>
+          <button type="button" id="photoLens2" class="photo-lens-btn" data-zoom="2">2x</button>
+          <button type="button" id="photoLens3" class="photo-lens-btn" data-zoom="3">3x</button>
         </div>
         <div id="photoCamMsg" class="photo-cam-msg" hidden></div>
         <div id="photoFlash" class="photo-flash" aria-hidden="true"></div>
@@ -345,8 +348,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=19"></script>
-<script src="vector.js?v=19"></script>
-<script src="app.js?v=19"></script>
+<script src="symbols.js?v=20"></script>
+<script src="vector.js?v=20"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
