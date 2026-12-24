@@ -156,6 +156,7 @@
   var photoCamMsg = $('#photoCamMsg');
   // v11 DOM (사진: 4:3 뷰파인더 · 줌 배지 · 렌즈 토글)
   var photoCam = $('#photoCam');
+  var photoFlash = $('#photoFlash');   // v18: 셔터 흰색 플래시
   var photoZoomBadge = $('#photoZoomBadge');
   var photoLensToggle = $('#photoLensToggle');
   var photoLens05 = $('#photoLens05');
@@ -1823,7 +1824,11 @@
   }
   function markModalClosed(el) {
     // v10: 사진 모달이 어떤 경로로든 숨겨지면 카메라 트랙을 즉시 전부 정지
-    if (el === photoModal) stopPhotoCamera();
+    // v18: 촬영 저장 중이면 정지를 저장 완료까지 미룬다 (takePhoto 가 트랙 정지로 실패하지 않게)
+    if (el === photoModal) {
+      if (photoShotBusy) photoCloseAfterShot = true;
+      else stopPhotoCamera();
+    }
     el.hidden = true;
     el.setAttribute('data-open', '0');
     el._openedAt = 0;
@@ -1966,6 +1971,8 @@
   var photoStream = null;
   var photoStarting = false;
   var photoShotBusy = false;
+  var photoCloseAfterShot = false;   // v18: 저장 중 닫기 → 저장이 끝나면 카메라 정지
+  var photoFlashTimer = null;        // v18: 셔터 플래시 클래스 정리(애니메이션 종료·숨김 대비)
   var photoZoom = 1;
   var photoZoomMode = 'digital';    // 'hardware' | 'digital'
   var photoZoomHw = null;           // {min, max, step}
@@ -1997,10 +2004,27 @@
   }
   function updatePhotoModal() {
     if (!photoHouseInput) return;
+    // v18: 닫힌 뒤 저장이 끝났을 때는 숨은 모달 DOM을 건드리지 않는다 (장수는 저장되고 다음에 열 때 표시)
+    if (photoModal && photoModal.hidden) return;
     var h = photoCurHouse() || '미지정';
     var c = photoCounts[h] || { A: 0, B: 0 };
-    photoACount.textContent = c.A > 0 ? (' (' + c.A + '장)') : '';
-    photoBCount.textContent = c.B > 0 ? (' (' + c.B + '장)') : '';
+    if (photoACount) photoACount.textContent = c.A > 0 ? (' (' + c.A + '장)') : '';
+    if (photoBCount) photoBCount.textContent = c.B > 0 ? (' (' + c.B + '장)') : '';
+  }
+  function triggerPhotoFlash() {
+    // v18: 셔터 흰색 플래시 — 같은 자리 연타에도 매번 처음부터 다시 깜빡이게 reflow 후 클래스 재부여
+    if (!photoFlash) return;
+    try {
+      photoFlash.classList.remove('on');
+      void photoFlash.offsetWidth;
+      photoFlash.classList.add('on');
+      if (photoFlashTimer) { clearTimeout(photoFlashTimer); photoFlashTimer = null; }
+      // 모달이 곧 닫혀 animationend 가 오지 않아도 220ms 뒤에는 반드시 지운다
+      photoFlashTimer = setTimeout(function () {
+        photoFlashTimer = null;
+        try { photoFlash.classList.remove('on'); } catch (e) {}
+      }, 220);
+    } catch (e) {}
   }
   function setPhotoCamMsg(msg) {
     if (!photoCamMsg) return;
@@ -2258,12 +2282,32 @@
       decodePhotoImg(blob).then(resolve, reject);
     });
   }
+  function photoCapMaxSettings(caps) {
+    // v18: ImageCapture.getPhotoCapabilities() 의 최대 사진 해상도 → takePhoto(photoSettings)
+    if (!caps) return null;
+    var w = caps.imageWidth && caps.imageWidth.max;
+    var h = caps.imageHeight && caps.imageHeight.max;
+    if (typeof w === 'number' && w > 0 && typeof h === 'number' && h > 0) return { imageWidth: w, imageHeight: h };
+    return null;
+  }
+  function photoGetCapsSafe(ic, timeoutMs) {
+    // v18: getPhotoCapabilities() 는 짧은 타임아웃 + try/catch — 미지원·무응답 기기에서 멈추지 않는다
+    return new Promise(function (resolve) {
+      var done = false;
+      var timer = setTimeout(function () { if (!done) { done = true; resolve(null); } }, timeoutMs || 500);
+      function fin(c) { if (done) return; done = true; clearTimeout(timer); resolve(c || null); }
+      try {
+        if (!ic || typeof ic.getPhotoCapabilities !== 'function') { fin(null); return; }
+        Promise.resolve(ic.getPhotoCapabilities()).then(fin, function () { fin(null); });
+      } catch (e) { fin(null); }
+    });
+  }
   function snapPhotoFrameBlob() {
-    // returns Promise<{blob, path:'imagecapture'|'video', srcW, srcH, outW, outH, zoom, hwZoom}>
+    // returns Promise<{blob, path:'imagecapture'|'video', srcW, srcH, outW, outH, zoom, hwZoom, icMode, icSettings}>
     return new Promise(function (resolve) {
       var settled = false;
       function finish(res) { if (!settled) { settled = true; resolve(res); } }
-      function renderFrom(src, srcW, srcH, path) {
+      function renderFrom(src, srcW, srcH, path, icMode, icSettings) {
         try {
           var dz = photoDigitZoom();
           // v16: takePhoto() 사진이 미리보기 스트림보다 좁은 화각이면(16:9 미리보기 + 4:3 사진)
@@ -2282,6 +2326,7 @@
             if (!b) { finish(null); return; }
             finish({ blob: b, path: path, srcW: srcW, srcH: srcH, outW: out.w, outH: out.h, zoom: dz,
               fovScale: fovScale, videoW: vw, videoH: vh,
+              icMode: icMode || (path === 'imagecapture' ? 'plain' : 'video'), icSettings: icSettings || null,
               hwZoom: photoZoomMode === 'hardware' ? photoZoom : null });
           }, 'image/jpeg', 0.98);
         } catch (e) { finish(null); }
@@ -2296,10 +2341,16 @@
         var icDone = false;
         var icTimer = setTimeout(function () {
           if (!icDone) { icDone = true; fallbackVideo(); }
-        }, 5000);
-        var p;
-        try { p = new window.ImageCapture(track).takePhoto(); } catch (e) { p = Promise.reject(e); }
-        Promise.resolve(p).then(function (blob) {
+        }, 6000);
+        var ic = null;
+        try { ic = new window.ImageCapture(track); } catch (e) { ic = null; }
+        var failToVideo = function (err) {
+          if (icDone) return;
+          icDone = true; clearTimeout(icTimer);
+          console.warn('ImageCapture.takePhoto 실패 — video 프레임으로 대체', err);
+          fallbackVideo();
+        };
+        var decodeRender = function (blob, mode, settings) {
           if (icDone) return;
           if (!blob || !blob.size) throw new Error('empty takePhoto blob');
           return decodePhotoBlob(blob).then(function (bmp) {
@@ -2307,15 +2358,39 @@
             var w = bmp.width || bmp.naturalWidth || 0, h = bmp.height || bmp.naturalHeight || 0;
             if (!w || !h) throw new Error('bad decoded image');
             icDone = true; clearTimeout(icTimer);
-            renderFrom(bmp, w, h, 'imagecapture');
+            renderFrom(bmp, w, h, 'imagecapture', mode, settings);
             if (bmp.close) { try { setTimeout(function () { try { bmp.close(); } catch (e) {} }, 0); } catch (e) {} }
           });
-        }).catch(function (err) {
-          if (icDone) return;
-          icDone = true; clearTimeout(icTimer);
-          console.warn('ImageCapture.takePhoto 실패 — video 프레임으로 대체', err);
-          fallbackVideo();
-        });
+        };
+        var takePlain = function () {
+          var p;
+          try { p = ic.takePhoto(); } catch (e) { p = Promise.reject(e); }
+          return Promise.resolve(p);
+        };
+        var takeWithSettings = function (settings) {
+          var p;
+          try { p = ic.takePhoto(settings); } catch (e) { p = Promise.reject(e); }
+          return Promise.resolve(p);
+        };
+        if (!ic) {
+          failToVideo(new Error('ImageCapture 생성 실패'));
+        } else {
+          photoGetCapsSafe(ic, 500).then(function (caps) {
+            if (icDone) return;
+            var maxSet = photoCapMaxSettings(caps);
+            if (!maxSet) {
+              return takePlain().then(function (blob) { return decodeRender(blob, 'plain', null); });
+            }
+            // v18: 최대 해상도 설정을 명시해 요청 → 거부되면 인자 없이 한 번 재시도 → 그래도 실패하면 video 프레임
+            return takeWithSettings(maxSet).then(function (blob) {
+              return decodeRender(blob, 'settings', maxSet);
+            }).catch(function (err1) {
+              if (icDone) return;
+              console.warn('ImageCapture.takePhoto(최대 해상도 설정) 실패 — 설정 없이 재시도', err1);
+              return takePlain().then(function (blob) { return decodeRender(blob, 'plain', null); });
+            });
+          }).catch(function (err) { failToVideo(err); });
+        }
       } else {
         fallbackVideo();
       }
@@ -2332,21 +2407,27 @@
       toast(photoStarting ? '카메라 준비 중이에요' : '카메라가 아직 준비되지 않았어요');
       return;
     }
+    // v18: 누른 순간의 세대 번호·종류를 동기로 고정 — 촬영 중 입력을 고치거나 바로 닫아도 이 이름으로 저장
+    var house = photoCurHouse() || '미지정';
+    var shotKind = kind;
     photoShotBusy = true;
+    // v18: 누르는 즉시 흰색 셔터 플래시 + 짧은 진동
+    triggerPhotoFlash();
+    vibrate(12);
     snapPhotoFrameBlob().then(function (res) {
       if (!res || !res.blob) { toast('촬영에 실패했어요'); return; }
-      if (photoModal.hidden) return;
-      var house = photoCurHouse() || '미지정';
+      // v18: 닫기 직후에도 저장을 끝까지 마친다 (모달이 숨겨져도 다운로드·장수·토스트 진행)
       if (!photoCounts[house] || typeof photoCounts[house] !== 'object') photoCounts[house] = { A: 0, B: 0 };
-      var n = photoCounts[house][kind] || 0;
-      var fname = photoSafeHouse(house) + '-' + kind + (n ? String(n + 1) : '') + '.jpg';
-      photoCounts[house][kind] = n + 1;
+      var n = photoCounts[house][shotKind] || 0;
+      var fname = photoSafeHouse(house) + '-' + shotKind + (n ? String(n + 1) : '') + '.jpg';
+      photoCounts[house][shotKind] = n + 1;
       savePhotoCounts();
       updatePhotoModal();
       photoLastCapture = {
         name: fname, w: res.outW, h: res.outH, bytes: res.blob.size, path: res.path,
         zoom: res.zoom, hwZoom: res.hwZoom, srcW: res.srcW, srcH: res.srcH,
-        fovScale: res.fovScale, videoW: res.videoW, videoH: res.videoH
+        fovScale: res.fovScale, videoW: res.videoW, videoH: res.videoH,
+        icMode: res.icMode || '', icSettings: res.icSettings || null
       };
       // 촬영 즉시 다운로드 — 확인창 없음, 크롬을 떠나지 않음
       var url = URL.createObjectURL(res.blob);
@@ -2363,7 +2444,13 @@
     }).catch(function (err) {
       console.warn('사진 촬영 실패', err);
       toast('촬영에 실패했어요');
-    }).then(function () { photoShotBusy = false; });
+    }).then(function () {
+      photoShotBusy = false;
+      if (photoCloseAfterShot) {
+        photoCloseAfterShot = false;
+        if (photoModal && photoModal.hidden) stopPhotoCamera();
+      }
+    });
   }
   // ── v11: 두 손가락 핀치 줌 (하드웨어 zoom 있으면 applyConstraints, 없으면 CSS scale + 크롭) ──
   function photoPointerList() {
@@ -2415,21 +2502,24 @@
   window.addEventListener('pointercancel', onPhotoPointerUp);
   function openPhotoModal() {
     loadPhotoCounts();
+    photoCloseAfterShot = false;
     photoHouseInput.value = (numbering.lastPlaced != null ? String(numbering.lastPlaced) : '');
     photoLensRequest = null;
     photoLensList = []; photoLensWide = null; photoLensMain = null; photoLensActive = '1';
-    updatePhotoModal();
     updatePhotoZoomUI();
     clearPointers();
     markModalOpen(photoModal);
+    updatePhotoModal();   // v18: hidden=false 뒤에 갱신(숨김 가드 통과)
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
     startPhotoCamera();
   }
   function closePhotoModal() {
-    stopPhotoCamera();
+    // v18: 촬영 저장 중이면 카메라 정지를 저장 완료까지 미룬다
+    if (photoShotBusy) photoCloseAfterShot = true;
+    else stopPhotoCamera();
     if (photoModal && !photoModal.hidden) markModalClosed(photoModal);
   }
-  if (photoBtn) photoBtn.addEventListener('click', openPhotoModal);
+  if (photoFlash) photoFlash.addEventListener('animationend', function () { try { photoFlash.classList.remove('on'); } catch (e) {} });  if (photoBtn) photoBtn.addEventListener('click', openPhotoModal);
   if (photoClose) photoClose.addEventListener('click', function () { if (!modalClickAllowed(photoModal)) return; closePhotoModal(); });
   if (photoModal) photoModal.addEventListener('click', function (e) { if (e.target === photoModal && modalClickAllowed(photoModal)) closePhotoModal(); });
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
@@ -5230,7 +5320,10 @@
         lensActive: photoLensActive,
         lensWide: photoLensWide ? { deviceId: photoLensWide.deviceId, label: photoLensWide.label } : null,
         lensMain: photoLensMain ? { deviceId: photoLensMain.deviceId, label: photoLensMain.label } : null,
-        hwZoom: photoZoomHw ? { min: photoZoomHw.min, max: photoZoomHw.max, step: photoZoomHw.step } : null
+        hwZoom: photoZoomHw ? { min: photoZoomHw.min, max: photoZoomHw.max, step: photoZoomHw.step } : null,
+        flashOn: photoFlash ? photoFlash.classList.contains('on') : false,
+        flashOpacity: photoFlash ? (function () { try { return parseFloat(getComputedStyle(photoFlash).opacity); } catch (e) { return null; } })() : null,
+        closePending: photoCloseAfterShot
       };
     },
     getLastPhoto: function () { return photoLastCapture ? JSON.parse(JSON.stringify(photoLastCapture)) : null; },
