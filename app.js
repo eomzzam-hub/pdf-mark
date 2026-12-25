@@ -132,6 +132,8 @@
   var textModal = $('#textModal');
   var textInput = $('#textInput');
   var textBg = $('#textBg');
+  var textSurveyDone = $('#textSurveyDone');   // v27: 조사완료 빨간 원 오버레이
+  var textSurveyHint = $('#textSurveyHint');
   var textOk = $('#textOk');
   var textCancel = $('#textCancel');
   var textPresetRow1 = $('#textPresetRow1');
@@ -252,6 +254,10 @@
   var wlSetDriveUrl = $('#wlSetDriveUrl');       // v25: 드라이브 백업 주소
   var wlRestoreBtn = $('#wlRestoreBtn');         // v25: 백업 파일 복원 (.json)
   var wlRestoreInput = $('#wlRestoreInput');
+  var wlHelpBtn = $('#wlHelpBtn');               // v27: 사용방법
+  var wlHelpModal = $('#wlHelpModal');
+  var wlHelpBody = $('#wlHelpBody');
+  var wlHelpClose = $('#wlHelpClose');
   var wlSetCancel = $('#wlSetCancel');
   var wlSetOk = $('#wlSetOk');
   var pinLock = $('#pinLock');
@@ -315,6 +321,15 @@
   var rotating = null;       // {uid}
   var pendingText = null;
   var pendingTextChoice = null;   // v22: 글자 버튼에서 먼저 고른 대기 글자 { text, bg } — 도면 탭하면 바로 배치
+  // v27: 조사완료 빨간 원 — 화면 오버레이 전용. localStorage pdfmark:doneHighlight:v1 = { enabled, labels }
+  var DONE_HIGHLIGHT_KEY = 'pdfmark:doneHighlight:v1';
+  var DONE_TEXT_RING_RATIO = 0.6;
+  var DONE_RING_COLOR = '#dc2626';
+  var DONE_RING_FILL = 'rgba(239, 68, 68, 0.10)';
+  var ALL_TEXT_PRESETS = PRESET_ROW1.concat(PRESET_ROW2);
+  var doneHighlight = { enabled: false, labels: [] };
+  var doneHighlightDraft = [];
+  var surveyRingDraws = 0;   // 테스트용: 실제로 원을 그린 횟수
   var busyCount = 0;
   var vertexEdit = null;     // {uid, dragIdx} — 정점 편집 모드
   var longPress = null;      // {timer, pointerId, pos, page} — 1초 꾹 누르기 감지
@@ -1111,6 +1126,8 @@
         var ad = annotations[kd];
         if (ad.page === pageNum && ad.type === 'number') drawPhotoShortDot(ctx, ad);
       }
+      // v27: 조사완료 빨간 원 (넘버링 큰 원 + 선택 글자 작은 원) — 화면 오버레이 전용
+      if (doneHighlight.enabled) drawSurveyDoneRings(ctx);
       // v21 #1: 번호 검색 이동 직후 잠깐 빨간 펄스 링 (화면 전용)
       if (searchPulse && searchPulse.page === pageNum) drawSearchPulse(ctx);
       if (single && single.mode === 'drag' && single.armed && single.ann && single.ann.page === pageNum) drawDragHighlight(ctx, single.ann);
@@ -2178,7 +2195,7 @@
   function anyModalOpen() {
     var list = [textModal, numberModal, saveModal, infoModal, dupSymbolModal, photoModal, photoResetModal,
       wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, wlDelColModal, searchModal, photoWarnModal, backConfirmModal,
-      driveBackupModal, restoreConfirmModal];
+      driveBackupModal, restoreConfirmModal, wlHelpModal];
     for (var i = 0; i < list.length; i++) { if (list[i] && !list[i].hidden) return true; }
     return false;
   }
@@ -2204,6 +2221,7 @@
     if (!wlDelRowModal.hidden) { closeWlDelRowModal(); return true; }
     if (!wlRowModal.hidden) { markModalClosed(wlRowModal); return true; }
     if (!wlModal.hidden) { closeWlModal(); return true; }
+    if (wlHelpModal && !wlHelpModal.hidden) { closeWlHelp(); return true; }
     if (!wlSettingsModal.hidden) { markModalClosed(wlSettingsModal); return true; }
     if (!textModal.hidden) { closeTextModal(); return true; }
     if (!numberModal.hidden) { closeNumberModal(); return true; }
@@ -2230,6 +2248,8 @@
         b.textContent = label;
         b.addEventListener('click', function () {
           if (!modalClickAllowed(textModal)) return;
+          // v27: 조사완료 모드 — 글자 배치 대신 “빨간 원으로 같이 표시할 글자 종류” 다중 선택 토글
+          if (textSurveyDone && textSurveyDone.checked) { toggleSurveyLabel(label); return; }
           if (pendingText) { placeTextFromChip(label); return; }   // 도면 탭해서 연 경우: 바로 배치 (기존)
           // v22: 글자 버튼에서 먼저 연 경우: 고른 글자를 대기시키고 닫은 뒤 도면 탭으로 배치
           var text = label;
@@ -2254,10 +2274,175 @@
       textInput.value = pendingTextChoice ? pendingTextChoice.text : '';
       textBg.checked = !!(pendingTextChoice && pendingTextChoice.bg);
     }
+    // v27: 저장된 조사완료 체크·선택 칩 상태 복원
+    if (textSurveyDone) textSurveyDone.checked = !!doneHighlight.enabled;
+    doneHighlightDraft = doneHighlight.labels.slice();
+    applySurveyChipUi();
     // 자동 포커스 금지 — 안드로이드 소프트 키보드는 '직접 입력' 칸을 직접 탭했을 때만 올라온다
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
     markModalOpen(textModal);
   }
+  // ── v27: 조사완료 빨간 원 오버레이 ────────────────────────────────────
+  //  · 넘버링 원: [찾기] 강조 원과 같은 반지름 (jumpHighlightRadius 공유)
+  //  · 글자 원: 넘버링 원 반지름의 60% · 부속은 'HT-001부속'처럼 포함된 글자도 매칭
+  //  · 화면 오버레이 전용 — annotations / PDF / DXF / 백업 JSON 에는 들어가지 않는다
+  function loadDoneHighlight() {
+    try {
+      var raw = localStorage.getItem(DONE_HIGHLIGHT_KEY);
+      if (!raw) return;
+      var d = JSON.parse(raw);
+      if (d && typeof d === 'object') {
+        doneHighlight.enabled = !!d.enabled;
+        doneHighlight.labels = Array.isArray(d.labels)
+          ? d.labels.map(function (s) { return String(s); }).filter(function (s) { return !!s && ALL_TEXT_PRESETS.indexOf(s) >= 0; })
+          : [];
+      }
+    } catch (e) {}
+  }
+  function saveDoneHighlight() {
+    try {
+      localStorage.setItem(DONE_HIGHLIGHT_KEY, JSON.stringify({ enabled: !!doneHighlight.enabled, labels: doneHighlight.labels.slice() }));
+    } catch (e) {}
+  }
+  // [찾기] 빨간 펄스 링(drawSearchPulse)과 조사완료 넘버링 원이 공유하는 반지름 (페이지 단위)
+  function jumpHighlightRadius(box, sc) {
+    return Math.max(box.w, box.h) * 0.9 + 7 / (sc || 1);
+  }
+  function surveyChipButtons() {
+    return textModal ? Array.prototype.slice.call(textModal.querySelectorAll('.preset-chip')) : [];
+  }
+  function applySurveyChipUi() {
+    var on = !!(textSurveyDone && textSurveyDone.checked);
+    if (textSurveyHint) textSurveyHint.hidden = !on;
+    surveyChipButtons().forEach(function (b) {
+      b.classList.toggle('on', on && doneHighlightDraft.indexOf(b.dataset.preset) >= 0);
+    });
+  }
+  function toggleSurveyLabel(label) {
+    var i = doneHighlightDraft.indexOf(label);
+    if (i >= 0) doneHighlightDraft.splice(i, 1);
+    else doneHighlightDraft.push(label);
+    doneHighlightDraft.sort(function (a, b) { return ALL_TEXT_PRESETS.indexOf(a) - ALL_TEXT_PRESETS.indexOf(b); });
+    applySurveyChipUi();
+    vibrate(8);
+  }
+  // 작업일보에서 조사완료(wl-done) 판정된 세대의 일련번호 목록
+  function surveyDoneSerials() {
+    if (!wl) loadWorklog();
+    var out = [];
+    if (!wl || !Array.isArray(wl.cols)) return out;
+    wl.cols.forEach(function (col, ci) {
+      if (wlColStatus(ci, col) === 'done') {
+        var s = String(col.serial || wlAutoSerial(ci) || '').trim();
+        if (s && out.indexOf(s) < 0) out.push(s);
+      }
+    });
+    return out;
+  }
+  function surveyDoneNumberAnns() {
+    var serials = surveyDoneSerials();
+    var out = [];
+    if (!serials.length) return out;
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (!a || a.type !== 'number' || !a.text) continue;
+      for (var j = 0; j < serials.length; j++) {
+        if (numberSearchMatches(a, serials[j])) { out.push(a); break; }
+      }
+    }
+    return out;
+  }
+  function surveyTextMatchesLabels(text, labels) {
+    var t = String(text == null ? '' : text).toLowerCase();
+    if (!t) return false;
+    for (var i = 0; i < labels.length; i++) {
+      var lb = String(labels[i] == null ? '' : labels[i]).toLowerCase();
+      if (lb && t.indexOf(lb) >= 0) return true;
+    }
+    return false;
+  }
+  function surveyDoneTextAnns() {
+    var labels = doneHighlight.enabled ? doneHighlight.labels : [];
+    var out = [];
+    if (!labels.length) return out;
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (!a || a.type !== 'text' || a.text == null) continue;
+      if (surveyTextMatchesLabels(a.text, labels)) out.push(a);
+    }
+    return out;
+  }
+  function surveyOwnerNumberAnn(a) {
+    var nums = surveyDoneNumberAnns();
+    if (a && a.ownerNum != null && a.ownerNum !== '') {
+      for (var i = 0; i < nums.length; i++) if (numberSearchMatches(nums[i], String(a.ownerNum))) return nums[i];
+    }
+    return nums.length ? nums[0] : null;
+  }
+  function surveyTextRingRadius(textAnn) {
+    var sc = view.scale || 1;
+    var ref = surveyOwnerNumberAnn(textAnn);
+    var box = ref ? getNumberBox(ref) : measureText('HT-000', NUMBER_STYLE.size);
+    return DONE_TEXT_RING_RATIO * jumpHighlightRadius(box, sc);
+  }
+  function drawDoneRing(ctx, cx, cy, r, sc) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = DONE_RING_FILL;
+    ctx.fill();
+    // 흰 테두리 → 빨간 원 (복잡한 CAD 선 위에서도 또렷하게)
+    ctx.lineWidth = 5.2 / sc;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.stroke();
+    ctx.lineWidth = 3.2 / sc;
+    ctx.strokeStyle = DONE_RING_COLOR;
+    ctx.stroke();
+  }
+  function drawSurveyDoneRings(ctx) {
+    if (!doneHighlight.enabled) return;
+    var sc = view.scale || 1;
+    var nums = surveyDoneNumberAnns().filter(function (a) { return a.page === pageNum; });
+    var texts = surveyDoneTextAnns().filter(function (a) { return a.page === pageNum; });
+    if (!nums.length && !texts.length) return;
+    ctx.save();
+    for (var i = 0; i < nums.length; i++) {
+      var a = nums[i];
+      drawDoneRing(ctx, a.x, a.y, jumpHighlightRadius(getNumberBox(a), sc), sc);
+      surveyRingDraws++;
+    }
+    for (var j = 0; j < texts.length; j++) {
+      var t = texts[j];
+      drawDoneRing(ctx, t.x, t.y, surveyTextRingRadius(t), sc);
+      surveyRingDraws++;
+    }
+    ctx.restore();
+  }
+  function surveyDoneOverlayInfo() {
+    var sc = view.scale || 1;
+    // 꺼져 있으면 화면에 그리는 원이 없다 → 원 목록도 빈 배열
+    var nums = doneHighlight.enabled ? surveyDoneNumberAnns() : [];
+    var texts = doneHighlight.enabled ? surveyDoneTextAnns() : [];
+    var onPage = function (a) { return a.page === pageNum; };
+    return {
+      enabled: !!doneHighlight.enabled,
+      labels: doneHighlight.labels.slice(),
+      page: pageNum,
+      doneSerials: surveyDoneSerials(),
+      numberCircles: nums.filter(onPage).map(function (a) {
+        var r = jumpHighlightRadius(getNumberBox(a), sc);
+        return { uid: a.uid, text: a.text, page: a.page, x: a.x, y: a.y, r: r, rCss: r * sc };
+      }),
+      textCircles: texts.filter(onPage).map(function (a) {
+        var r = surveyTextRingRadius(a);
+        return { uid: a.uid, text: a.text, ownerNum: a.ownerNum != null ? a.ownerNum : null, page: a.page,
+          x: a.x, y: a.y, r: r, rCss: r * sc };
+      }),
+      totalNumbers: nums.length,
+      totalTexts: texts.length,
+      draws: surveyRingDraws
+    };
+  }
+  if (textSurveyDone) textSurveyDone.addEventListener('change', applySurveyChipUi);
   function closeTextModal() {
     markModalClosed(textModal);
     pendingText = null;
@@ -2315,6 +2500,18 @@
   textCancel.addEventListener('click', function () { closeTextModal(); });
   textOk.addEventListener('click', function () {
     if (!modalClickAllowed(textModal)) return;
+    var doneOn = !!(textSurveyDone && textSurveyDone.checked);
+    // v27: 조사완료가 켜져 있거나, 직전에 켜져 있다가 해제된 경우 → 글자 입력칸이 비어 있어도 즉시 적용·닫기
+    if (doneOn || doneHighlight.enabled) {
+      doneHighlight.enabled = doneOn;
+      doneHighlight.labels = doneHighlightDraft.slice();
+      saveDoneHighlight();
+      if (doneOn) { pendingTextChoice = null; updateTextBadge(); }   // 조사완료 모드에서는 대기 글자를 비운다 (도면 탭 실수 배치 방지)
+      closeTextModal();
+      draw();
+      vibrate(8);
+      return;
+    }
     var t = textInput.value.trim();
     if (!t) {
       if (pendingText) closeTextModal();
@@ -5791,6 +5988,26 @@
     vibrate(8);
   });
   wlSettingsModal.addEventListener('click', function (e) { if (e.target === wlSettingsModal && modalClickAllowed(wlSettingsModal)) markModalClosed(wlSettingsModal); });
+  // v27: 사용방법 모달 (100% 오프라인 · 스크롤 · < 뒤로가기 연동)
+  function openWlHelp() {
+    if (!wlHelpModal) return;
+    if (wlHelpBody) wlHelpBody.scrollTop = 0;
+    markModalOpen(wlHelpModal);
+  }
+  function closeWlHelp() {
+    if (wlHelpModal && !wlHelpModal.hidden) markModalClosed(wlHelpModal);
+  }
+  if (wlHelpBtn) wlHelpBtn.addEventListener('click', function () {
+    if (!modalClickAllowed(wlSettingsModal)) return;
+    openWlHelp();
+  });
+  if (wlHelpClose) wlHelpClose.addEventListener('click', function () {
+    if (!modalClickAllowed(wlHelpModal)) return;
+    closeWlHelp();
+  });
+  if (wlHelpModal) wlHelpModal.addEventListener('click', function (e) {
+    if (e.target === wlHelpModal && modalClickAllowed(wlHelpModal)) closeWlHelp();
+  });
   // v25: [백업 파일 복원 (.json)] — 파일 고르기 → 확인 모달 → 덮어쓰기 복원
   if (wlRestoreBtn) wlRestoreBtn.addEventListener('click', function () {
     if (!modalClickAllowed(wlSettingsModal)) return;
@@ -6023,6 +6240,7 @@
     closeTrayPopup();   // v22
     if (!wlModal.hidden) closeWlModal();
     if (!wlSettingsModal.hidden) markModalClosed(wlSettingsModal);
+    if (wlHelpModal && !wlHelpModal.hidden) closeWlHelp();
     if (!wlRowModal.hidden) markModalClosed(wlRowModal);
     if (wlDelColModal && !wlDelColModal.hidden) closeWlDelColModal();
     if (!wlDelRowModal.hidden) closeWlDelRowModal();
@@ -6459,7 +6677,7 @@
     var b = a ? getNumberBox(a) : { x: px - 2, y: py - 1, w: 4, h: 2 };
     var sc = view.scale || 1;
     var now = performance.now();
-    var base = Math.max(b.w, b.h) * 0.9 + 7 / sc;
+    var base = jumpHighlightRadius(b, sc);   // v27: 조사완료 넘버링 원과 같은 반지름 공식
     var ph = ((now - searchPulse.start) % 850) / 850;
     ctx.save();
     var rOut = base + (10 / sc) * ph;
@@ -6723,6 +6941,7 @@
   loadNumberCfg();
   loadPhotoCounts();   // v21: 사진 부족 빨간 점·CSV 사진번호를 위해 시작 시 한 번 읽는다
   loadWorklog();
+  loadDoneHighlight(); // v27: 조사완료 빨간 원 상태 복원
   buildTray();
   buildTextPresets();
   stage.dataset.tool = 'numbering';
@@ -6973,6 +7192,13 @@
         title: textModal ? (textModal.querySelector('h3') ? textModal.querySelector('h3').textContent.trim() : '') : '',
         inputValue: textInput ? textInput.value : '',
         bgChecked: textBg ? !!textBg.checked : false,
+        surveyDoneChecked: textSurveyDone ? !!textSurveyDone.checked : false,
+        surveyHintHidden: textSurveyHint ? !!textSurveyHint.hidden : true,
+        selectedPresets: surveyChipButtons().filter(function (b) { return b.classList.contains('on'); }).map(function (b) { return b.dataset.preset; }),
+        presetChips: surveyChipButtons().map(function (b) {
+          var br = b.getBoundingClientRect();
+          return { label: b.dataset.preset, on: b.classList.contains('on'), left: br.left, top: br.top, w: br.width, h: br.height, bottom: br.bottom };
+        }),
         pending: pendingText ? JSON.parse(JSON.stringify(pendingText)) : null,
         pendingChoice: pendingTextChoice ? JSON.parse(JSON.stringify(pendingTextChoice)) : null,
         badgeHidden: textBadge ? !!textBadge.hidden : true,
@@ -6980,6 +7206,38 @@
         badgeTitle: textBadge ? (textBadge.title || '') : '',
         modalRect: r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null,
         buttons: [textCancel, textOk].map(function (b) { return b ? b.textContent.trim() : null; })
+      };
+    },
+    // v27: 조사완료 빨간 원 오버레이 상태 (테스트/디버그용)
+    getSurveyDoneState: surveyDoneOverlayInfo,
+    jumpHighlightRadius: function (text) {
+      var a = findNumberAnnByText(text);
+      return a ? jumpHighlightRadius(getNumberBox(a), view.scale || 1) : null;
+    },
+    getHelpState: function () {
+      var card = wlHelpModal ? wlHelpModal.querySelector('.modal-card') : null;
+      var cr = card ? card.getBoundingClientRect() : null;
+      var br = wlHelpBody ? wlHelpBody.getBoundingClientRect() : null;
+      var secs = wlHelpBody ? Array.prototype.map.call(wlHelpBody.querySelectorAll('.wl-help-sec'), function (s) {
+        return { title: s.querySelector('h4') ? s.querySelector('h4').textContent.trim() : '', text: s.textContent.trim() };
+      }) : [];
+      var closeR = wlHelpClose ? wlHelpClose.getBoundingClientRect() : null;
+      return {
+        open: wlHelpModal ? !wlHelpModal.hidden : false,
+        title: wlHelpModal && wlHelpModal.querySelector('h3') ? wlHelpModal.querySelector('h3').textContent.trim() : '',
+        closeText: wlHelpClose ? wlHelpClose.textContent.trim() : '',
+        scrollTop: wlHelpBody ? wlHelpBody.scrollTop : null,
+        scrollHeight: wlHelpBody ? wlHelpBody.scrollHeight : null,
+        clientHeight: wlHelpBody ? wlHelpBody.clientHeight : null,
+        scrollable: !!(wlHelpBody && wlHelpBody.scrollHeight > wlHelpBody.clientHeight + 1),
+        card: cr ? { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom, w: cr.width, h: cr.height } : null,
+        body: br ? { left: br.left, top: br.top, right: br.right, bottom: br.bottom, w: br.width, h: br.height } : null,
+        sectionCount: secs.length,
+        sections: secs,
+        text: wlHelpBody ? wlHelpBody.textContent : '',
+        hasMarkdownStars: wlHelpBody ? /\*\*/.test(wlHelpBody.textContent) : false,
+        closeInView: !!(closeR && closeR.top >= 0 && closeR.bottom <= window.innerHeight + 1 && closeR.width > 40 && closeR.height >= 36),
+        anyModal: anyModalOpen()
       };
     },
     getAddrIndex: function () {

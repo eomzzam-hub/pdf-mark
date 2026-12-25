@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
 <div id="app">
@@ -231,9 +231,110 @@
       <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>작업자: 파일 이름 앞(타임스탬프 뒤)과 드라이브 백업 폴더에만 쓰입니다 (조사자 HT는 그대로).<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).<br>드라이브 백업 주소: 저장 → 전체 저장 · 백업에서 [예]를 누르면 이 주소로 올립니다.</p>
       <button type="button" id="wlRestoreBtn" class="wl-restore-btn">백업 파일 복원 (.json)</button>
       <input type="file" id="wlRestoreInput" accept=".json,application/json" hidden>
+      <button type="button" id="wlHelpBtn" class="wl-restore-btn wl-help-btn">사용방법</button>
       <div class="modal-actions">
         <button type="button" id="wlSetCancel" class="tbtn">취소</button>
         <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ v27: 사용방법 안내 모달 (100% 오프라인 · 스크롤 · < 뒤로가기 연동) -->
+  <div id="wlHelpModal" class="modal" hidden>
+    <div class="modal-card wl-help-card">
+      <h3>사용방법</h3>
+      <div id="wlHelpBody" class="wl-help-body">
+        <section class="wl-help-sec">
+          <h4>1. 앱 설치 (처음 1번만)</h4>
+          <ul>
+            <li>크롬에서 <b>https://eomzzam-hub.github.io/pdf-mark/</b> 주소를 엽니다.</li>
+            <li>크롬 오른쪽 위 <b>⋮ → 홈 화면에 추가</b>(또는 앱 설치)를 누르면 홈 화면에 <b>배수설비</b> 앱이 생깁니다.</li>
+            <li>처음 한 번만 인터넷으로 받으면 그 뒤로는 <b>오프라인</b>에서도 그대로 작동합니다.</li>
+            <li>처음 실행할 때 4자리 비밀번호를 한 번 입력합니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>2. 처음 설정</h4>
+          <ul>
+            <li><b>작업일보 → 설정</b>에서 <b>조사자</b>(HT 고정), <b>조사일자</b>, <b>처리구역</b>, <b>처리분구</b>를 입력합니다.</li>
+            <li><b>작업자</b>: 파일 이름과 구글 드라이브 백업 폴더를 구분하는 이름입니다(예: zam, woo). 비우면 파일 이름에 들어가지 않습니다.</li>
+            <li><b>주소 검색 반경(mm)</b>: 기본 <b>2.5</b>. 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 작업일보에 자동으로 채웁니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>3. 도면 열기 및 기본 작업</h4>
+          <ul>
+            <li>상단 <b>[열기]</b>로 PDF 도면을 엽니다. 다음에 다시 열면 최근 도면과 작업 내용이 자동으로 복원됩니다.</li>
+            <li><b>[넘버링]</b>을 누르고 첫 번호와 머리말(HT), 자릿수(백단위·천단위)를 정한 뒤 도면을 탭하면 HT-001, HT-002… 순서로 찍힙니다. 넘버링 탭을 한 번 더 누르면 다음 번호를 직접 바꿀 수 있습니다.</li>
+            <li>상단 가운데 <b>[자동]/[수동]</b> 버튼으로 심볼·글자 → 작업일보 자동 입력을 켜고 끕니다(평소에는 자동).</li>
+            <li>도면 오른쪽 위 <b>[찾기]</b>에 번호를 입력해 그 번호로 바로 이동하거나, 작업일보의 일련번호 칸을 <b>0.45초 꾹</b> 눌러 도면의 그 번호로 이동합니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>심볼 · 이동 · 선 편집</h4>
+          <ul>
+            <li><b>[심볼]</b> 트레이는 7칸(주방·수세식·정화조·마당수도·대문·수거식·받이)입니다. 7번 받이 칸을 누르면 <b>7 오수받이 · 8 집수받이 · 9 우수받이</b> 팝업이 뜹니다.</li>
+            <li>방금 찍은 것과 같은 심볼을 연달아 찍으려 하면 확인창이 뜹니다(다른 심볼·다른 작업 후에는 바로 찍힙니다).</li>
+            <li>찍은 심볼·번호·글자를 <b>0.2초 꾹</b> 누른 채 끌면 이동합니다.</li>
+            <li><b>대문</b>은 찍은 뒤 드래그해 각도를 맞추며, 대문을 누른 채로 있으면 회전이 고정됩니다.</li>
+            <li><b>글자 선입력 배치</b>: <b>[글자]</b>는 먼저 글자를 고르거나 입력해 두고 도면을 탭하면 바로 배치됩니다(공가·폐가·창고·부속·VH·컨테이너·추정관로·자연방류·자연배수·자연수로).</li>
+            <li><b>조사완료 체크박스</b>(글자 창): 체크하면 작업일보에서 조사완료된 <b>넘버링</b>에 큰 빨간 원, 고른 <b>글자 종류</b>에는 작은 빨간 원(큰 원의 60%)이 그려져 누락을 한눈에 확인할 수 있습니다. 체크를 끄고 확인하면 원이 모두 사라지며, 원은 화면에만 보이고 PDF·DXF 저장에는 들어가지 않습니다.</li>
+            <li>연결관·배수관·펜 선은 추정관거를 만나면 자동으로 T자로 잘립니다. 선을 <b>0.65초 꾹</b> 누르면 선의 꼭짓점을 편집할 수 있습니다.</li>
+            <li>상단 <b>[↩]/[↪]</b>로 되돌리기·다시 실행, <b>[지우개]</b>로 누른 대상을 지웁니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>사진 누락 방지 알림</h4>
+          <ul>
+            <li>사진이 <b>2장 미만</b>인 번호 옆에는 작은 <b>빨간 점</b>이 표시됩니다(화면 전용, 저장되지 않음).</li>
+            <li>다음 번호를 찍으려 할 때 바로 앞 번호의 사진이 2장 미만이면 <b>[사진 확인]</b> 창이 떠서 [사진 찍기] · [계속] · [취소] 중에 고릅니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>4. 작업일보 작성법</h4>
+          <ul>
+            <li>표의 칸을 직접 고치면 그 칸은 내가 쓴 값으로 유지됩니다(자동 입력이 덮어쓰지 않음).</li>
+            <li>같은 행의 칸을 <b>0.5초 꾹</b> 누르면 위(이전 세대)의 값을 스마트 복사합니다. 도로명 주소는 거리명 접두어만 복사합니다.</li>
+            <li>빈 회색 열 머리글을 <b>0.45초 꾹</b> 누르면 그 빈 열을 삭제하고, 일련번호 열을 꾹 누르면 도면의 그 번호로 이동합니다.</li>
+            <li><b>+ 행 추가</b>로 넣은 행 이름을 <b>1초 꾹</b> 누르면 그 행을 삭제합니다.</li>
+            <li>안드로이드 <b>&lt; 뒤로가기</b>: 열린 창 닫기 → 작업일보 닫고 도면으로 → 이동/종료 확인 순서로 동작합니다.</li>
+            <li><b>자동 입력 규칙</b>: 상단 기본 칸(일련번호~상호/세대주)과 조사 항목 1~14(건물·주거현황·화장실·정화조·옥내·포장종류·인접도로폭·옥내배수·배수방식·대문·마당수도·처마설치·비고·특이사항), 오수/집수/우수받이, 전경/정화조사진 칸이 도면에 찍은 심볼·글자·사진 수로 채워집니다(직접 고친 칸은 유지).</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>5. 사진 촬영</h4>
+          <ul>
+            <li>상단 <b>[사진]</b>을 누르고 세대 번호를 고른 뒤 <b>[전경 -A]</b> 또는 <b>[정화조 -B]</b>를 누르면 지금 보이는 4:3 화면 그대로 촬영해 저장합니다.</li>
+            <li>촬영하면 왼쪽 위에 방금 찍은 사진이 <b>2초</b> 동안 미리 보입니다.</li>
+            <li>세대 번호 양옆 <b>◀ / ▶</b>로 이전·다음 번호를 오갑니다.</li>
+            <li>배율 버튼 <b>[0.5x | 1x | 2x | 3x]</b>, 기본 <b>1.0x</b>. 0.5x는 초광각 렌즈가 있는 기기에서만 보입니다.</li>
+            <li><b>[초기화]</b>는 지금 세대 번호의 사진 장수만 0장으로 되돌립니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>6. 저장 및 백업</h4>
+          <ul>
+            <li><b>[전체 저장 · 백업]</b>: DXF + 작업일보 CSV + 복원용 JSON 3종을 한 번에 폰에 저장합니다. 파일 이름은 <b>YYYYMMDD_HHMM_{작업자}_{도면명}</b> 형식입니다.</li>
+            <li>저장 직후 <b>구글 드라이브에 백업하시겠습니까?</b> 창에서 [예]를 누르면 <b>배수설비_백업 &gt; 작업자 &gt; 도면명</b> 폴더로 올라갑니다.</li>
+            <li><b>[PDF 저장 (보고 및 공유용 파일)]</b>은 원본 도면에 마킹을 합친 <b>보기 전용</b> PDF입니다. 복원하거나 다시 편집할 수 없습니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>7. 사진 자동 백업 설정</h4>
+          <ul>
+            <li>구글 포토 앱 → 설정 → <b>백업 및 동기화</b>에서 <b>원본 화질</b>, <b>Download 폴더 포함</b>, <b>배터리 제한 없음</b>으로 켜 두면 촬영한 사진이 자동으로 백업됩니다.</li>
+          </ul>
+        </section>
+        <section class="wl-help-sec">
+          <h4>8. 주의사항</h4>
+          <ul>
+            <li>크롬 설정에서 <b>사이트 데이터를 삭제하지 마세요</b>. 마킹·작업일보·사진 장수가 모두 폰 브라우저 안에만 저장되어 있습니다.</li>
+            <li>기기를 바꾸거나 데이터를 지우기 전에 <b>수시로 [전체 저장 · 백업]</b>으로 폰과 구글 드라이브에 백업하세요.</li>
+          </ul>
+        </section>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="wlHelpClose" class="tbtn primary">닫기</button>
       </div>
     </div>
   </div>
@@ -304,6 +405,10 @@
       <div class="modal-row">
         <label class="check-label"><input type="checkbox" id="textBg"> 흰 배경</label>
       </div>
+      <div class="modal-row">
+        <label class="check-label check-survey"><input type="checkbox" id="textSurveyDone"> 조사완료</label>
+      </div>
+      <p id="textSurveyHint" class="modal-help" hidden>조사완료된 넘버링은 큰 빨간 원, 고른 글자는 작은 빨간 원(60%)으로 표시합니다. 글자를 고르지 않으면 넘버링만 표시합니다.</p>
       <div class="modal-actions">
         <button type="button" id="textCancel" class="tbtn">취소</button>
         <button type="button" id="textOk" class="tbtn primary">확인</button>
@@ -449,8 +554,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=26"></script>
-<script src="vector.js?v=26"></script>
-<script src="app.js?v=26"></script>
+<script src="symbols.js?v=27"></script>
+<script src="vector.js?v=27"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
