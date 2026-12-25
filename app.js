@@ -144,8 +144,18 @@
   var numberBadge = $('#numberBadge');
   var saveModal = $('#saveModal');
   var savePdfBtn = $('#savePdfBtn');
-  var saveDxfBtn = $('#saveDxfBtn');
+  var saveAllBtn = $('#saveAllBtn');
   var saveCancel = $('#saveCancel');
+  // v25 DOM (드라이브 백업 확인 · 백업 파일 복원 확인)
+  var driveBackupModal = $('#driveBackupModal');
+  var driveBackupMsg = $('#driveBackupMsg');
+  var driveBackupNo = $('#driveBackupNo');
+  var driveBackupYes = $('#driveBackupYes');
+  var restoreConfirmModal = $('#restoreConfirmModal');
+  var restoreConfirmMsg = $('#restoreConfirmMsg');
+  var restoreWarnMsg = $('#restoreWarnMsg');
+  var restoreCancel = $('#restoreCancel');
+  var restoreOk = $('#restoreOk');
   var infoModal = $('#infoModal');
   var infoTitle = $('#infoTitle');
   var infoBody = $('#infoBody');
@@ -161,6 +171,8 @@
   var photoBtn = $('#photoBtn');
   var photoModal = $('#photoModal');
   var photoHouseInput = $('#photoHouseInput');
+  var photoPrevBtn = $('#photoPrevBtn');
+  var photoNextBtn = $('#photoNextBtn');
   var photoABtn = $('#photoABtn');
   var photoBBtn = $('#photoBBtn');
   var photoACount = $('#photoACount');
@@ -212,7 +224,6 @@
   var wlTable = $('#wlTable');
   var wlAddColBtn = $('#wlAddColBtn');
   var wlAddRowBtn = $('#wlAddRowBtn');
-  var wlCsvBtn = $('#wlCsvBtn');
   var wlSettingsBtn = $('#wlSettingsBtn');
   var wlCopyBar = $('#wlCopyBar');
   var wlCopyText = $('#wlCopyText');
@@ -237,6 +248,9 @@
   var wlSetArea = $('#wlSetArea');
   var wlSetDistrict = $('#wlSetDistrict');
   var wlSetAddrRadius = $('#wlSetAddrRadius');   // v23: 주소 검색 반경(mm)
+  var wlSetDriveUrl = $('#wlSetDriveUrl');       // v25: 드라이브 백업 주소
+  var wlRestoreBtn = $('#wlRestoreBtn');         // v25: 백업 파일 복원 (.json)
+  var wlRestoreInput = $('#wlRestoreInput');
   var wlSetCancel = $('#wlSetCancel');
   var wlSetOk = $('#wlSetOk');
   var pinLock = $('#pinLock');
@@ -1537,18 +1551,20 @@
   // ── 자동 저장 ──────────────────────────────────────────────────────────
   function storageKey() { return 'pdfmark:v1|' + pdfName + '|' + pdfSize; }
   var saveTimer = null;
+  function writeAutosave() {
+    if (!pdfName) return;
+    try {
+      localStorage.setItem(storageKey(), JSON.stringify({
+        v: 3, annotations: annotations, page: pageNum,
+        numberBase: numbering.base, lastPlacedText: numbering.lastPlaced, lastPlacedNumber: (numbering.lastPlaced != null ? parseInt(String(numbering.lastPlaced).replace(/[^0-9]/g, ''), 10) : null),
+        savedAt: Date.now()
+      }));
+    } catch (e) {}
+  }
   function autosave() {
     if (!pdfName) return;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      try {
-        localStorage.setItem(storageKey(), JSON.stringify({
-          v: 3, annotations: annotations, page: pageNum,
-          numberBase: numbering.base, lastPlacedText: numbering.lastPlaced, lastPlacedNumber: (numbering.lastPlaced != null ? parseInt(String(numbering.lastPlaced).replace(/[^0-9]/g, ''), 10) : null),
-          savedAt: Date.now()
-        }));
-      } catch (e) {}
-    }, 120);
+    saveTimer = setTimeout(writeAutosave, 120);
   }
   function normalizeAnnotations() {
     for (var i = 0; i < annotations.length; i++) {
@@ -2160,7 +2176,8 @@
   // v21: 모든 모달이 닫혀 있고 PDF가 열려 있을 때만 [찾기] 버튼 표시
   function anyModalOpen() {
     var list = [textModal, numberModal, saveModal, infoModal, dupSymbolModal, photoModal, photoResetModal,
-      wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, wlDelColModal, searchModal, photoWarnModal, backConfirmModal];
+      wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, wlDelColModal, searchModal, photoWarnModal, backConfirmModal,
+      driveBackupModal, restoreConfirmModal];
     for (var i = 0; i < list.length; i++) { if (list[i] && !list[i].hidden) return true; }
     return false;
   }
@@ -2174,6 +2191,8 @@
     return performance.now() - (el._openedAt || 0) > MODAL_CLICK_GUARD_MS;
   }
   function closeTopModal() {
+    if (restoreConfirmModal && !restoreConfirmModal.hidden) { cancelRestoreConfirm(); return true; }
+    if (driveBackupModal && !driveBackupModal.hidden) { declineDriveBackup(); return true; }
     if (backConfirmModal && !backConfirmModal.hidden) { closeBackConfirm(); return true; }
     if (searchModal && !searchModal.hidden) { closeSearchModal(); return true; }
     if (photoWarnModal && !photoWarnModal.hidden) { cancelPhotoWarn(); return true; }
@@ -2346,11 +2365,174 @@
     markModalClosed(saveModal);
     exportPdf();
   });
-  saveDxfBtn.addEventListener('click', function () {
+  saveAllBtn.addEventListener('click', function () {
     if (!modalClickAllowed(saveModal)) return;
     markModalClosed(saveModal);
-    exportDxf();
+    exportAllAndAskBackup();
   });
+  // ── v25: 구글 드라이브 백업 · 복원 백업 JSON ──────────────────────────────
+  var DRIVE_BACKUP_URL_KEY = 'pdfmark:driveBackupUrl:v1';
+  var DRIVE_BACKUP_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbwSPlfUjxxNDpIutlDxNp8H4kw16om6GQ566PZMvUolB3_wrYGcRH1YJB1e3jm6wy69/exec';
+  var pendingDrivePayload = null;
+  function getDriveBackupUrl() {
+    try {
+      var v = localStorage.getItem(DRIVE_BACKUP_URL_KEY);
+      if (v !== null) return String(v).trim();
+    } catch (e) {}
+    return DRIVE_BACKUP_URL_DEFAULT;
+  }
+  function setDriveBackupUrl(url) {
+    try { localStorage.setItem(DRIVE_BACKUP_URL_KEY, String(url == null ? '' : url).trim()); } catch (e) {}
+  }
+  function openDriveBackupConfirm(payload) {
+    pendingDrivePayload = payload;
+    if (driveBackupMsg) driveBackupMsg.textContent = payload.files.length + '개 파일을 드라이브에 올려요 (폰에도 저장됨)';
+    markModalOpen(driveBackupModal);
+  }
+  function declineDriveBackup() {
+    pendingDrivePayload = null;
+    if (driveBackupModal && !driveBackupModal.hidden) markModalClosed(driveBackupModal);
+  }
+  function runDriveBackup() {
+    var payload = pendingDrivePayload;
+    if (!payload) return;
+    pendingDrivePayload = null;
+    markModalClosed(driveBackupModal);
+    var url = getDriveBackupUrl();
+    if (!url) { toast('드라이브 백업 주소가 비어 있어요 (작업일보 → 설정)'); return; }
+    if (navigator.onLine === false) {
+      toast('오프라인 상태라 드라이브 백업을 할 수 없어요 (폰에는 저장됨)');
+      return;
+    }
+    setBusy(true, '드라이브 백업 중…');
+    var done = false;
+    function finish(msg) {
+      if (done) return; done = true;
+      setBusy(false);
+      toast(msg);
+    }
+    try {
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      }).then(function (res) {
+        if (!res || !res.ok) throw new Error('HTTP ' + (res ? res.status : '?'));
+        return res.text();
+      }).then(function (txt) {
+        var data = null;
+        try { data = JSON.parse(txt); } catch (e) { data = null; }
+        if (data && data.ok) {
+          var cnt = (typeof data.count === 'number') ? data.count : payload.files.length;
+          finish('구글 드라이브 백업 완료 (' + cnt + '개 파일)');
+        } else {
+          finish('드라이브 백업에 실패했어요' + (data && data.error ? ': ' + data.error : ''));
+        }
+      }).catch(function (err) {
+        console.warn('드라이브 백업 실패', err);
+        finish('드라이브 백업에 실패했어요 — 인터넷 연결을 확인해 주세요');
+      });
+    } catch (err) {
+      console.warn('드라이브 백업 실패', err);
+      finish('드라이브 백업에 실패했어요 — 인터넷 연결을 확인해 주세요');
+    }
+  }
+  if (driveBackupNo) driveBackupNo.addEventListener('click', function () { if (!modalClickAllowed(driveBackupModal)) return; declineDriveBackup(); });
+  if (driveBackupYes) driveBackupYes.addEventListener('click', function () { if (!modalClickAllowed(driveBackupModal)) return; runDriveBackup(); });
+  if (driveBackupModal) driveBackupModal.addEventListener('click', function (e) { if (e.target === driveBackupModal && modalClickAllowed(driveBackupModal)) declineDriveBackup(); });
+
+  // v25: 백업 파일 복원 확인 · 적용
+  var pendingRestore = null;
+  function restoreBackupCounts(data) {
+    var n = Array.isArray(data && data.annotations) ? data.annotations.length : 0;
+    var m = 0;
+    if (data && data.worklog && Array.isArray(data.worklog.cols)) m = data.worklog.cols.length;
+    return { n: n, m: m };
+  }
+  function openRestoreConfirm(data) {
+    pendingRestore = data;
+    var c = restoreBackupCounts(data);
+    if (restoreConfirmMsg) restoreConfirmMsg.textContent = '현재 작업 내용을 백업 파일로 덮어쓸까요? (마킹 ' + c.n + '개 · 작업일보 열 ' + c.m + '개)';
+    if (restoreWarnMsg) {
+      var bn = data && data.pdfName ? String(data.pdfName) : '';
+      if (bn && pdfName && bn !== pdfName) {
+        restoreWarnMsg.textContent = '백업 파일의 도면(' + bn + ')이 지금 연 도면(' + pdfName + ')과 달라요';
+        restoreWarnMsg.hidden = false;
+      } else {
+        restoreWarnMsg.textContent = '';
+        restoreWarnMsg.hidden = true;
+      }
+    }
+    markModalOpen(restoreConfirmModal);
+  }
+  function cancelRestoreConfirm() {
+    pendingRestore = null;
+    if (restoreConfirmModal && !restoreConfirmModal.hidden) markModalClosed(restoreConfirmModal);
+  }
+  function applyBackupRestore(data) {
+    pendingRestore = null;
+    if (restoreConfirmModal && !restoreConfirmModal.hidden) markModalClosed(restoreConfirmModal);
+    if (wlSettingsModal && !wlSettingsModal.hidden) markModalClosed(wlSettingsModal);
+    // 마킹
+    annotations = Array.isArray(data.annotations) ? JSON.parse(JSON.stringify(data.annotations)) : [];
+    normalizeAnnotations();
+    history = []; redoStack = [];
+    draftPoly = null; activeDraw = null; single = null; rotating = null; vertexEdit = null;
+    cancelLongPress(); updateRotateHint(); updatePolyBar(); updateVertexBar();
+    // 번호 설정
+    if (data.numberCfg && typeof data.numberCfg === 'object') {
+      numberCfg.enabled = !!data.numberCfg.enabled;
+      numberCfg.prefix = data.numberCfg.prefix != null ? String(data.numberCfg.prefix) : '';
+      numberCfg.padDigits = (parseInt(data.numberCfg.padDigits, 10) === 4) ? 4 : 3;
+      saveNumberCfg();
+    }
+    // 자동/수동
+    if (data.autoFillMode === 'manual' || data.autoFillMode === 'auto') {
+      autoFillMode = data.autoFillMode;
+      try { localStorage.setItem(AUTO_FILL_KEY, autoFillMode); } catch (e) {}
+    }
+    applyAutoFillUi();
+    // 사진 장수
+    if (data.photoCounts && typeof data.photoCounts === 'object' && !Array.isArray(data.photoCounts)) {
+      photoCounts = JSON.parse(JSON.stringify(data.photoCounts));
+      savePhotoCounts();
+      updatePhotoModal();
+    }
+    // 작업일보
+    if (data.worklog && typeof data.worklog === 'object') {
+      wl = null;
+      loadWorklog(JSON.stringify(data.worklog));
+      saveWorklog();
+    }
+    // 마지막으로 찍은 번호 복원
+    var lastNum = null;
+    for (var i = annotations.length - 1; i >= 0; i--) {
+      if (annotations[i] && annotations[i].type === 'number' && annotations[i].text != null) { lastNum = String(annotations[i].text); break; }
+    }
+    numbering.lastPlaced = lastNum;
+    // 페이지
+    var targetPage = (typeof data.page === 'number' && data.page >= 1) ? Math.floor(data.page) : pageNum;
+    if (pdfJsDoc && targetPage !== pageNum && targetPage >= 1 && targetPage <= numPages) {
+      pageNum = targetPage;
+      pageSelect.value = String(pageNum);
+      loadPage(pageNum).then(function () { draw(); sharpenNow(); });
+    }
+    updateNumberBadge();
+    updateUndoBtn();
+    writeAutosave();
+    draw();
+    if (worklogOpen) renderWorklog();
+    updateFindBtn();
+    toast('백업 복원 완료');
+  }
+  if (restoreCancel) restoreCancel.addEventListener('click', function () { if (!modalClickAllowed(restoreConfirmModal)) return; cancelRestoreConfirm(); });
+  if (restoreOk) restoreOk.addEventListener('click', function () {
+    if (!modalClickAllowed(restoreConfirmModal)) return;
+    var d = pendingRestore;
+    if (!d) { cancelRestoreConfirm(); return; }
+    applyBackupRestore(d);
+  });
+  if (restoreConfirmModal) restoreConfirmModal.addEventListener('click', function (e) { if (e.target === restoreConfirmModal && modalClickAllowed(restoreConfirmModal)) cancelRestoreConfirm(); });
 
   // ── 사진 촬영 (v11: 4:3 가로 고정 뷰파인더 · 미리보기=저장 1:1 WYSIWYG 크롭 · ImageCapture 고화질 · 핀치줌/0.5x·1x 렌즈) ──
   var PHOTO_COUNTS_KEY = 'pdfmark:photoCounts:v1';
@@ -3010,6 +3192,27 @@
   if (photoResetModal) photoResetModal.addEventListener('click', function (e) { if (e.target === photoResetModal && modalClickAllowed(photoResetModal)) closePhotoResetConfirm(); });
   if (photoResetOk) photoResetOk.addEventListener('click', function () { if (!modalClickAllowed(photoResetModal)) return; applyPhotoReset(); });
   if (photoHouseInput) photoHouseInput.addEventListener('input', updatePhotoModal);
+  // v25: 사진 촬영 창 세대 번호 ◀ / ▶ (접두사·자릿수 유지, 1 미만 불가)
+  function parsePhotoHouseNumber(s) {
+    var t = String(s == null ? '' : s).trim();
+    var m = t.match(/^(.*?)(\d+)$/);
+    if (!m) return null;
+    return { prefix: m[1], num: parseInt(m[2], 10), digits: m[2].length };
+  }
+  function stepPhotoHouse(delta) {
+    if (!photoHouseInput) return;
+    var p = parsePhotoHouseNumber(photoHouseInput.value);
+    if (!p) return;
+    var n = p.num + delta;
+    if (n < 1) n = 1;
+    var digits = String(n);
+    while (digits.length < p.digits) digits = '0' + digits;
+    photoHouseInput.value = p.prefix + digits;
+    updatePhotoModal();
+    vibrate(8);
+  }
+  if (photoPrevBtn) photoPrevBtn.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); stepPhotoHouse(-1); });
+  if (photoNextBtn) photoNextBtn.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); stepPhotoHouse(1); });
   if (photoABtn) photoABtn.addEventListener('click', function () { snapPhoto('A'); });
   if (photoBBtn) photoBBtn.addEventListener('click', function () { snapPhoto('B'); });
   if (photoLens05) photoLens05.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); tapPhotoZoomPreset('0.5'); });
@@ -3822,6 +4025,74 @@
     function p2(n) { return (n < 10 ? '0' : '') + n; }
     return dt.getFullYear() + p2(dt.getMonth() + 1) + p2(dt.getDate()) + '_' + p2(dt.getHours()) + p2(dt.getMinutes());
   }
+  // v25: 파일명 시간순 통일 — {YYYYMMDD_HHMM}_{도면명}[_작업일보|_복원백업|_마킹].{ext}
+  //  · 도면명(pdfBaseName): pdfName 에서 .pdf 제거 + 파일명 금지문자 치환 + 공백만 정리(긴 접미사는 그대로 둔다)
+  function pdfBaseName() {
+    var n = String(pdfName || 'drawing').replace(/\.pdf$/i, '');
+    n = n.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
+    return n || 'drawing';
+  }
+  function exportFileNames(ts) {
+    var t = ts || timestampName();
+    var b = pdfBaseName();
+    return {
+      dxf: t + '_' + b + '.dxf',
+      csv: t + '_' + b + '_작업일보.csv',
+      json: t + '_' + b + '_복원백업.json',
+      pdf: t + '_' + b + '_마킹.pdf'
+    };
+  }
+  // v25: 100% 무손실 복원용 백업 JSON (스키마 고정)
+  function buildBackupData() {
+    if (!wl) loadWorklog();
+    loadPhotoCounts();
+    return {
+      app: 'pdf-mark',
+      version: 25,
+      savedAt: new Date().toISOString(),
+      pdfName: pdfName,
+      pdfSize: pdfSize,
+      annotations: JSON.parse(JSON.stringify(annotations)),
+      page: pageNum,
+      numberCfg: { enabled: !!numberCfg.enabled, prefix: numberCfg.prefix, padDigits: numberCfg.padDigits },
+      autoFillMode: autoFillMode,
+      photoCounts: JSON.parse(JSON.stringify(photoCounts)),
+      worklog: wl ? {
+        v: 2,
+        header: JSON.parse(JSON.stringify(wl.header)),
+        cols: JSON.parse(JSON.stringify(wl.cols)),
+        customRows: JSON.parse(JSON.stringify(wl.customRows || [])),
+        lastSurveyDate: wlLastSurveyDate || ''
+      } : null
+    };
+  }
+  // v25: [전체 저장 · 백업] — DXF + 작업일보 CSV + 복원용 .json 3종을 한 번에 폰 Download로 저장
+  function exportAllAndAskBackup() {
+    if (!pdfJsDoc) return;
+    try {
+      var ts = timestampName();
+      var names = exportFileNames(ts);
+      var dxf = buildDXF();
+      var csv = '\ufeff' + buildWorklogCsv();
+      var backup = buildBackupData();
+      var jsonText = JSON.stringify(backup, null, 2);
+      downloadBlob(new Blob([dxf], { type: 'application/dxf' }), names.dxf);
+      downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), names.csv);
+      downloadBlob(new Blob([jsonText], { type: 'application/json;charset=utf-8' }), names.json);
+      toast('전체 저장 완료 (DXF · CSV · 복원백업)');
+      openDriveBackupConfirm({
+        projectName: pdfBaseName(),
+        files: [
+          { name: names.dxf, mimeType: 'application/dxf', content: dxf, isBase64: false },
+          { name: names.csv, mimeType: 'text/csv;charset=utf-8', content: csv, isBase64: false },
+          { name: names.json, mimeType: 'application/json;charset=utf-8', content: jsonText, isBase64: false }
+        ]
+      });
+    } catch (err) {
+      console.error(err);
+      showInfo('저장 실패', '전체 저장에 실패했어요: ' + (err && err.message ? err.message : err));
+    }
+  }
 
   async function exportText(PDFLib, doc, page, a, toPdf, pw, ph, box) {
     var b = box;
@@ -3901,7 +4172,7 @@
 
       var out = await doc.save();
       var blob = new Blob([out], { type: 'application/pdf' });
-      var fname = (pdfName || 'drawing').replace(/\.pdf$/i, '') + '_마킹_' + timestampName() + '.pdf';
+      var fname = exportFileNames(timestampName()).pdf;
       downloadBlob(blob, fname);
       toast('PDF 저장 완료');
     } catch (err) {
@@ -4116,7 +4387,7 @@
     try {
       var dxf = buildDXF();
       var blob = new Blob([dxf], { type: 'application/dxf' });
-      var fname = (pdfName || 'drawing').replace(/\.pdf$/i, '') + '_마킹_' + timestampName() + '.dxf';
+      var fname = exportFileNames(timestampName()).dxf;
       downloadBlob(blob, fname);
       toast('DXF 저장 완료');
     } catch (err) {
@@ -4312,15 +4583,15 @@
       if (row.key === 'roadAddr') c.roadAddr = normalizeRoadAddr(c.roadAddr);   // v24
     });
   }
-  function loadWorklog() {
+  function loadWorklog(rawOverride) {
     var header = wlDefaultHeader();
     var cols = [];
     var customRows = [];
     var loadedLastDate = '';
     try {
       var wlKey = wlStorageKey();
-      var raw = wlKey ? localStorage.getItem(wlKey) : null;
-      if (!raw && wlKey) {
+      var raw = (rawOverride !== undefined) ? rawOverride : (wlKey ? localStorage.getItem(wlKey) : null);
+      if (rawOverride === undefined && !raw && wlKey) {
         // v12: 아직 이 PDF의 v2 작업일보가 없고 전역 v1이 아직 이관 전이면 → 지금 연 PDF로 1회 이관
         var legacy = localStorage.getItem(WL_STORAGE_KEY);
         if (legacy && !localStorage.getItem(WL_MIGRATED_KEY)) {
@@ -5467,6 +5738,7 @@
     wlSetArea.value = wl.header.area || '';
     wlSetDistrict.value = wl.header.district || '';
     if (wlSetAddrRadius) wlSetAddrRadius.value = String(wlAddrRadiusMm());   // v23
+    if (wlSetDriveUrl) wlSetDriveUrl.value = getDriveBackupUrl();   // v25
     clearPointers();
     markModalOpen(wlSettingsModal);
   }
@@ -5484,12 +5756,35 @@
       var rv = parseFloat(String(wlSetAddrRadius.value).replace(',', '.'));
       wl.header.addrRadiusMm = (isFinite(rv) && rv >= 0) ? rv : WL_ADDR_RADIUS_MM_DEFAULT;
     }
+    if (wlSetDriveUrl) setDriveBackupUrl(wlSetDriveUrl.value);   // v25: 드라이브 백업 주소 영구 저장
     saveWorklog();
     markModalClosed(wlSettingsModal);
     renderWorklog();
     vibrate(8);
   });
   wlSettingsModal.addEventListener('click', function (e) { if (e.target === wlSettingsModal && modalClickAllowed(wlSettingsModal)) markModalClosed(wlSettingsModal); });
+  // v25: [백업 파일 복원 (.json)] — 파일 고르기 → 확인 모달 → 덮어쓰기 복원
+  if (wlRestoreBtn) wlRestoreBtn.addEventListener('click', function () {
+    if (!modalClickAllowed(wlSettingsModal)) return;
+    if (wlRestoreInput) wlRestoreInput.click();
+  });
+  if (wlRestoreInput) wlRestoreInput.addEventListener('change', function () {
+    var f = wlRestoreInput.files && wlRestoreInput.files[0];
+    wlRestoreInput.value = '';
+    if (!f) return;
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data = null;
+      try { data = JSON.parse(String(reader.result || '')); } catch (e) { data = null; }
+      if (!data || typeof data !== 'object' || !(data.app === 'pdf-mark' || Array.isArray(data.annotations))) {
+        showInfo('복원할 수 없어요', '배수설비 백업 파일(.json)이 아니에요.');
+        return;
+      }
+      openRestoreConfirm(data);
+    };
+    reader.onerror = function () { showInfo('복원할 수 없어요', '파일을 읽지 못했어요.'); };
+    reader.readAsText(f);
+  });
 
   function wlHeaderCsvValue(key, col) {
     var v = col[key];
@@ -5531,11 +5826,10 @@
     if (!wl) loadWorklog();
     var csv = '\ufeff' + buildWorklogCsv();
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-    var fname = '배수설비작업일보_' + timestampName() + '.csv';
+    var fname = exportFileNames(timestampName()).csv;
     downloadBlob(blob, fname);
     toast('CSV 저장 완료');
   }
-  wlCsvBtn.addEventListener('click', downloadWorklogCsv);
 
   // ── v8: PDF 넘버링 ↔ 작업일보 일련번호 자동 연동 / 도곽박스 도엽번호 ──────
   function wlColEmpty(col) {
@@ -6709,6 +7003,20 @@
     },
     getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
     buildWorklogCsv: buildWorklogCsv,
+    buildBackupData: buildBackupData,
+    exportFileNames: exportFileNames,
+    getDriveBackupUrl: getDriveBackupUrl,
+    getPendingDrivePayload: function () { return pendingDrivePayload ? JSON.parse(JSON.stringify(pendingDrivePayload)) : null; },
+    getPhotoHouseState: function () {
+      return {
+        value: photoHouseInput ? photoHouseInput.value : '',
+        prevText: photoPrevBtn ? photoPrevBtn.textContent.trim() : null,
+        nextText: photoNextBtn ? photoNextBtn.textContent.trim() : null,
+        aCount: photoACount ? photoACount.textContent : '',
+        bCount: photoBCount ? photoBCount.textContent : '',
+        modalOpen: photoModal ? !photoModal.hidden : false
+      };
+    },
     setWorklogOpen: setWorklogOpen,
     addWorklogCol: addWorklogCol,
     sha256HexSync: sha256HexSync,

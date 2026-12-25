@@ -795,6 +795,40 @@ button, select, textarea, input { font-family: inherit; }
 .back-confirm-actions .tbtn { flex: 1 1 0; min-width: 0; height: 42px; font-size: 13px; padding: 0 4px; border-radius: 11px; }
 .back-confirm-msg { text-align: center; font-weight: 700; }
 
+/* ───────── v25: 드라이브 백업·복원 · 사진 번호 화살표 ───────── */
+/* 설정 모달: 드라이브 백업 주소(2열 전체 폭) + 백업 파일 복원 버튼 */
+.wl-settings-grid label.wl-set-wide { grid-column: 1 / -1; }
+.wl-settings-grid input.wl-drive-url { font-size: 11.5px; font-weight: 600; text-align: left; letter-spacing: -0.2px; }
+.wl-restore-btn {
+  width: 100%; height: 42px; margin: 0; border-radius: 11px;
+  border: 1.5px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-text);
+  font-size: 13px; font-weight: 800; letter-spacing: -0.2px; cursor: pointer; touch-action: manipulation;
+}
+.wl-restore-btn:active { filter: brightness(.95); }
+/* 구글 드라이브 백업 확인 모달 */
+.drive-backup-card { max-width: 320px; gap: 10px; }
+.drive-backup-card h3 { text-align: center; font-size: 16px; line-height: 1.35; }
+.drive-backup-msg { text-align: center; font-size: 12.5px; font-weight: 700; color: var(--text-dim); }
+.drive-backup-actions, .restore-confirm-actions { display: flex; gap: 8px; }
+.drive-backup-actions .tbtn, .restore-confirm-actions .tbtn { flex: 1 1 0; min-width: 0; height: 42px; font-size: 14px; border-radius: 11px; }
+/* 백업 파일 복원 확인 모달 */
+.restore-confirm-card { max-width: 330px; gap: 10px; }
+.restore-confirm-msg { text-align: center; font-weight: 700; color: var(--text); }
+.restore-warn-msg {
+  text-align: center; font-size: 12px; font-weight: 700; color: #B45309;
+  background: #FEF3C7; border: 1px solid #FCD34D; border-radius: 9px; padding: 7px 8px;
+}
+/* 사진 촬영 창: 세대 번호 입력칸 좌·우 ◀ / ▶ 화살표 */
+.photo-house-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.photo-house-row .photo-house-input { flex: 1 1 0; width: auto; min-width: 0; }
+.photo-nav-btn {
+  flex: 0 0 auto; width: 48px; height: 44px; margin: 0; padding: 0;
+  border: 1.5px solid var(--border); border-radius: 11px; background: var(--surface-2); color: var(--text);
+  font-size: 18px; font-weight: 800; line-height: 1; cursor: pointer; touch-action: manipulation;
+  display: flex; align-items: center; justify-content: center;
+}
+.photo-nav-btn:active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+
 @media (max-height: 620px) {
   .tray-item { min-height: 52px; padding: 4px 1px 3px; }
   .tray-item svg { height: 36px; }

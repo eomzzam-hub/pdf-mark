@@ -1,5 +1,5 @@
 /* sw.js — 오프라인 캐시 (앱 껍데기 + 번들 라이브러리) */
-var CACHE = 'pdf-markup-v24';
+var CACHE = 'pdf-markup-v25';
 var ASSETS = [
   './',
   './index.html',

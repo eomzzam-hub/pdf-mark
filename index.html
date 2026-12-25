@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=24">
+<link rel="stylesheet" href="styles.css?v=25">
 </head>
 <body>
 <div id="app">
@@ -151,7 +151,6 @@
         <div class="wl-tools">
           <button type="button" id="wlAddColBtn" class="wl-hbtn">+ 열 추가</button>
           <button type="button" id="wlAddRowBtn" class="wl-hbtn">+ 행 추가</button>
-          <button type="button" id="wlCsvBtn" class="wl-hbtn">CSV 다운로드</button>
           <button type="button" id="wlSettingsBtn" class="wl-hbtn">설정</button>
         </div>
       </div>
@@ -216,7 +215,7 @@
     </div>
   </div>
 
-  <!-- ■ 작업일보 고정 설정 모달 -->
+  <!-- ■ 작업일보 고정 설정 모달 (v25: 드라이브 백업 주소 + 백업 파일 복원) -->
   <div id="wlSettingsModal" class="modal" hidden>
     <div class="modal-card wl-modal-card">
       <h3>사업 고정 설정</h3>
@@ -226,8 +225,11 @@
         <label>처리구역<input type="text" id="wlSetArea" autocomplete="off" spellcheck="false"></label>
         <label>처리분구<input type="text" id="wlSetDistrict" autocomplete="off" spellcheck="false"></label>
         <label>주소 검색 반경(mm)<input type="number" id="wlSetAddrRadius" inputmode="decimal" step="0.1" min="0" placeholder="2.5" autocomplete="off" spellcheck="false"></label>
+        <label class="wl-set-wide">드라이브 백업 주소<input type="text" id="wlSetDriveUrl" class="wl-drive-url" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
       </div>
-      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).</p>
+      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).<br>드라이브 백업 주소: 저장 → 전체 저장 · 백업에서 [예]를 누르면 이 주소로 올립니다.</p>
+      <button type="button" id="wlRestoreBtn" class="wl-restore-btn">백업 파일 복원 (.json)</button>
+      <input type="file" id="wlRestoreInput" accept=".json,application/json" hidden>
       <div class="modal-actions">
         <button type="button" id="wlSetCancel" class="tbtn">취소</button>
         <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
@@ -242,7 +244,11 @@
         <h3>사진 촬영</h3>
         <span class="photo-house-label">세대 번호</span>
       </div>
-      <input id="photoHouseInput" class="wl-other-input photo-house-input" type="text" placeholder="미지정" autocomplete="off" spellcheck="false" inputmode="text">
+      <div class="photo-house-row">
+        <button type="button" id="photoPrevBtn" class="photo-nav-btn" aria-label="이전 번호" title="이전 번호">◀</button>
+        <input id="photoHouseInput" class="wl-other-input photo-house-input" type="text" placeholder="미지정" autocomplete="off" spellcheck="false" inputmode="text">
+        <button type="button" id="photoNextBtn" class="photo-nav-btn" aria-label="다음 번호" title="다음 번호">▶</button>
+      </div>
       <div id="photoCam" class="photo-cam">
         <video id="photoVideo" playsinline autoplay muted></video>
         <div id="photoZoomBadge" class="photo-zoom-badge">1.0x</div>
@@ -341,22 +347,47 @@
     </div>
   </div>
 
-  <!-- ■ 저장 선택 모달 -->
+  <!-- ■ 저장 선택 모달 (v25: 전체 저장 · 백업 / PDF 저장 / 취소) -->
   <div id="saveModal" class="modal" hidden>
     <div class="modal-card">
       <h3>저장</h3>
       <div class="save-choices">
+        <button type="button" id="saveAllBtn" class="save-choice">
+          <strong>전체 저장 · 백업</strong>
+          <span>DXF · CSV · 복원용 JSON 3종 한 번에 저장</span>
+        </button>
         <button type="button" id="savePdfBtn" class="save-choice">
           <strong>PDF 저장</strong>
           <span>원본 도면은 그대로 두고 마킹을 얹어 저장</span>
         </button>
-        <button type="button" id="saveDxfBtn" class="save-choice">
-          <strong>DXF 저장</strong>
-          <span>캐드에서 열 수 있게 마킹만 따로 저장</span>
-        </button>
       </div>
       <div class="modal-actions">
         <button type="button" id="saveCancel" class="tbtn">취소</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ v25: 구글 드라이브 백업 확인 모달 -->
+  <div id="driveBackupModal" class="modal" hidden>
+    <div class="modal-card drive-backup-card">
+      <h3>구글 드라이브에 백업하시겠습니까?</h3>
+      <p id="driveBackupMsg" class="drive-backup-msg"></p>
+      <div class="modal-actions drive-backup-actions">
+        <button type="button" id="driveBackupNo" class="tbtn">아니오</button>
+        <button type="button" id="driveBackupYes" class="tbtn primary">예</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ v25: 백업 파일 복원 확인 모달 -->
+  <div id="restoreConfirmModal" class="modal restore-confirm-modal" hidden>
+    <div class="modal-card restore-confirm-card">
+      <h3>백업 파일 복원</h3>
+      <p id="restoreConfirmMsg" class="restore-confirm-msg"></p>
+      <p id="restoreWarnMsg" class="restore-warn-msg" hidden></p>
+      <div class="modal-actions restore-confirm-actions">
+        <button type="button" id="restoreCancel" class="tbtn">취소</button>
+        <button type="button" id="restoreOk" class="tbtn primary">복원</button>
       </div>
     </div>
   </div>
@@ -417,8 +448,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=24"></script>
-<script src="vector.js?v=24"></script>
-<script src="app.js?v=24"></script>
+<script src="symbols.js?v=25"></script>
+<script src="vector.js?v=25"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>
