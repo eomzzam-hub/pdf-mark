@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=21">
+<link rel="stylesheet" href="styles.css?v=22">
 </head>
 <body>
 <div id="app">
@@ -94,8 +94,12 @@
       <button type="button" class="pen-opt" data-pen="new-pen"><span class="pen-dot" style="background:#00BFFF"></span>NEW-펜</button>
     </div>
 
-    <!-- ■ 심볼 트레이 (도면 위에 겹침 — 레이아웃이 흔들리지 않게) -->
+    <!-- ■ 심볼 트레이 (v22: 7칸 — 받이 3종 펼침 팝업) — 도면 위에 겹침 -->
     <div id="symbolTray" hidden>
+      <div id="trayPopup" class="tray-popup" hidden role="group" aria-label="받이 선택">
+        <div id="trayPopupItems" class="tray-popup-items"></div>
+        <span id="trayPopupArrow" class="tray-popup-arrow" aria-hidden="true"></span>
+      </div>
       <div id="trayItems"></div>
     </div>
 
@@ -127,6 +131,7 @@
     <button type="button" class="tool" data-tool="text">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14"/><path d="M12 6v13"/><path d="M9 19h6"/></svg>
       <span>글자</span>
+      <span class="tab-badge text-badge" id="textBadge" hidden></span>
     </button>
     <button type="button" class="tool" data-tool="pen">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20c1.5-5 4-9.5 8-13l5 5c-3.5 4-8 6.5-13 8z"/><path d="m14.5 5.5 4 4"/><path d="M4 20l4.5-1.5"/></svg>
@@ -181,6 +186,18 @@
       <div class="modal-actions">
         <button type="button" id="wlDelRowCancel" class="tbtn">취소</button>
         <button type="button" id="wlDelRowOk" class="tbtn primary">확인</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ■ 작업일보 빈 열 삭제 확인 모달 (v22: 빈 회색 열 머리글 0.45초 꾹) -->
+  <div id="wlDelColModal" class="modal" hidden>
+    <div class="modal-card wl-row-modal-card wl-del-row-card">
+      <h3>열 삭제</h3>
+      <p class="modal-help" id="wlDelColName"></p>
+      <div class="modal-actions">
+        <button type="button" id="wlDelColCancel" class="tbtn">취소</button>
+        <button type="button" id="wlDelColOk" class="tbtn danger-solid">삭제</button>
       </div>
     </div>
   </div>
@@ -370,6 +387,19 @@
     </div>
   </div>
 
+  <!-- ■ v22: 안드로이드 뒤로가기 — PDF 기본 화면에서 이동/종료 확인 -->
+  <div id="backConfirmModal" class="modal" hidden>
+    <div class="modal-card back-confirm-card">
+      <h3>이동 / 종료 확인</h3>
+      <p id="backConfirmMsg" class="back-confirm-msg">작업일보로 이동할까요?</p>
+      <div class="back-confirm-actions">
+        <button type="button" id="backConfirmExit" class="tbtn">종료</button>
+        <button type="button" id="backConfirmCancel" class="tbtn">취소</button>
+        <button type="button" id="backConfirmWorklog" class="tbtn primary">작업일보</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ■ 안내 (파일 없음 알림 등) -->
   <div id="infoModal" class="modal" hidden>
     <div class="modal-card">
@@ -386,8 +416,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=21"></script>
-<script src="vector.js?v=21"></script>
-<script src="app.js?v=21"></script>
+<script src="symbols.js?v=22"></script>
+<script src="vector.js?v=22"></script>
+<script src="app.js?v=22"></script>
 </body>
 </html>

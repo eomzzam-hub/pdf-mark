@@ -99,6 +99,20 @@
   var emptyState = $('#emptyState');
   var symbolTray = $('#symbolTray');
   var trayItems = $('#trayItems');
+  // v22 DOM (7칸 트레이 받이 팝업 · 글자 배지 · 빈 열 삭제 확인 · 뒤로가기 확인)
+  var trayPopup = $('#trayPopup');
+  var trayPopupItems = $('#trayPopupItems');
+  var trayPopupArrow = $('#trayPopupArrow');
+  var textBadge = $('#textBadge');
+  var wlDelColModal = $('#wlDelColModal');
+  var wlDelColName = $('#wlDelColName');
+  var wlDelColCancel = $('#wlDelColCancel');
+  var wlDelColOk = $('#wlDelColOk');
+  var backConfirmModal = $('#backConfirmModal');
+  var backConfirmMsg = $('#backConfirmMsg');
+  var backExitBtn = $('#backConfirmExit');
+  var backCancelBtn = $('#backConfirmCancel');
+  var backWorklogBtn = $('#backConfirmWorklog');
   var toolbar = $('#toolbar');
   var polyBar = $('#polyBar');
   var polyUndoBtn = $('#polyUndoBtn');
@@ -284,6 +298,7 @@
   var activeDraw = null;     // 자유 펜 그리는 중
   var rotating = null;       // {uid}
   var pendingText = null;
+  var pendingTextChoice = null;   // v22: 글자 버튼에서 먼저 고른 대기 글자 { text, bg } — 도면 탭하면 바로 배치
   var busyCount = 0;
   var vertexEdit = null;     // {uid, dragIdx} — 정점 편집 모드
   var longPress = null;      // {timer, pointerId, pos, page} — 1초 꾹 누르기 감지
@@ -1521,29 +1536,132 @@
     updateUndoBtn();
   }
 
-  // ── 심볼 선택 트레이 ───────────────────────────────────────────────────
-  function buildTray() {
-    trayItems.innerHTML = '';
-    Symbols.SYMBOLS.forEach(function (sym, idx) {
+  // ── 심볼 선택 트레이 (v22: 7칸 확대 + 받이 3종 펼침 팝업) ─────────────
+  //  왼쪽→오른쪽: 주방(1) · 수세식(2) · 정화조(3) · 마당수도(7) · 대문(8) · 수거식(9) · 받이(4/5/6)
+  var TRAY_ORDER = [0, 1, 2, 6, 7, 8, 3];
+  var TRAY_GROUP_SLOT = 6;              // 7번째 칸 = 받이 그룹
+  var BASIN_INDEXES = [3, 4, 5];        // Symbols.SYMBOLS: 3 오수받이(cx) · 4 집수받이(jipsu) · 5 우수받이(slash)
+  function trayBasinIndex() {
+    return BASIN_INDEXES.indexOf(currentSymbol) >= 0 ? currentSymbol : 3;
+  }
+  function trayItemHtml(sym, isGroup) {
+    return '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44, { tray: true }) +
+      '<span class="tlabel">' + sym.name + '</span>' +
+      (isGroup ? '<span class="tray-more" aria-hidden="true">▲</span>' : '');
+  }
+  function updateTrayGroupSlot() {
+    var slotBtn = trayItems.querySelector('.tray-item[data-slot="' + TRAY_GROUP_SLOT + '"]');
+    if (!slotBtn) return;
+    var idx = trayBasinIndex();
+    var sym = Symbols.SYMBOLS[idx];
+    slotBtn.dataset.idx = String(idx);
+    slotBtn.setAttribute('aria-label', sym.name);
+    slotBtn.title = sym.name;
+    slotBtn.innerHTML = trayItemHtml(sym, true);
+  }
+  function selectSymbol(idx) {
+    if (currentSymbol !== idx) {
+      currentSymbol = idx;
+      lastStampedSymbolId = null;   // v7 A안: 다른 심볼을 고르면 연속 입력 확인 초기화
+    }
+    var curBasin = BASIN_INDEXES.indexOf(currentSymbol) >= 0;
+    Array.prototype.forEach.call(trayItems.children, function (el) {
+      var slot = parseInt(el.dataset.slot, 10);
+      var i = parseInt(el.dataset.idx, 10);
+      var on = slot === TRAY_GROUP_SLOT ? curBasin : (i === currentSymbol);
+      el.classList.toggle('on', on);
+    });
+    updateTrayGroupSlot();
+    Array.prototype.forEach.call(trayPopupItems ? trayPopupItems.children : [], function (b) {
+      b.classList.toggle('on', parseInt(b.dataset.idx, 10) === currentSymbol);
+    });
+    if (rotating) cancelRotating();
+    vibrate(8);
+  }
+  function buildTrayPopup() {
+    if (!trayPopupItems) return;
+    trayPopupItems.innerHTML = '';
+    BASIN_INDEXES.forEach(function (idx) {
+      var sym = Symbols.SYMBOLS[idx];
       var b = document.createElement('button');
       b.type = 'button';
-      b.className = 'tray-item' + (idx === currentSymbol ? ' on' : '');
+      b.className = 'tray-pop-btn' + (idx === currentSymbol ? ' on' : '');
       b.dataset.idx = String(idx);
-      b.setAttribute('aria-label', sym.num + ' ' + sym.name);
-      b.title = sym.num + ' ' + sym.name;
-      b.innerHTML = '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44, { tray: true });
+      b.setAttribute('aria-label', sym.name);
+      b.innerHTML = Symbols.svgFor(sym.id, 44, { tray: true }) + '<span class="tray-pop-label">' + sym.name + '</span>';
+      b.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        selectSymbol(idx);
+        closeTrayPopup();
+      });
+      trayPopupItems.appendChild(b);
+    });
+  }
+  function positionTrayPopup() {
+    if (!trayPopup || trayPopup.hidden) return;
+    var slot = trayItems.querySelector('.tray-item[data-slot="' + TRAY_GROUP_SLOT + '"]');
+    if (!slot) return;
+    var trayR = symbolTray.getBoundingClientRect();
+    var slotR = slot.getBoundingClientRect();
+    var popW = trayPopup.offsetWidth;
+    var slotCx = slotR.left + slotR.width / 2 - trayR.left;
+    var left = Math.round(slotCx - popW / 2);
+    var minL = 6, maxL = Math.max(minL, trayR.width - popW - 6);
+    left = Math.min(maxL, Math.max(minL, left));
+    trayPopup.style.left = left + 'px';
+    if (trayPopupArrow) {
+      var arrowCx = Math.min(popW - 16, Math.max(16, slotCx - left));
+      trayPopupArrow.style.left = Math.round(arrowCx - 6) + 'px';
+    }
+  }
+  function openTrayPopup() {
+    if (!trayPopup) return;
+    trayPopup.hidden = false;
+    var showIdx = trayBasinIndex();
+    Array.prototype.forEach.call(trayPopupItems.children, function (b) {
+      b.classList.toggle('on', parseInt(b.dataset.idx, 10) === showIdx);
+    });
+    positionTrayPopup();
+    vibrate(8);
+  }
+  function closeTrayPopup() {
+    if (trayPopup && !trayPopup.hidden) trayPopup.hidden = true;
+  }
+  function toggleTrayPopup() {
+    if (!trayPopup) return;
+    if (trayPopup.hidden) openTrayPopup(); else closeTrayPopup();
+  }
+  function buildTray() {
+    trayItems.innerHTML = '';
+    TRAY_ORDER.forEach(function (idx, slot) {
+      var sym = Symbols.SYMBOLS[idx];
+      var isGroup = slot === TRAY_GROUP_SLOT;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'tray-item' + (isGroup ? (BASIN_INDEXES.indexOf(currentSymbol) >= 0 ? ' on' : '') : (idx === currentSymbol ? ' on' : ''));
+      b.dataset.slot = String(slot);
+      b.dataset.idx = String(idx);
+      b.setAttribute('aria-label', sym.name);
+      b.title = sym.name;
+      b.innerHTML = trayItemHtml(sym, isGroup);
       b.addEventListener('click', function () {
-        if (currentSymbol !== idx) {
-          currentSymbol = idx;
-          lastStampedSymbolId = null;   // v7 A안: 다른 심볼을 고르면 연속 입력 확인 초기화
-        }
-        Array.prototype.forEach.call(trayItems.children, function (el, i) { el.classList.toggle('on', i === idx); });
-        if (rotating) cancelRotating();
-        vibrate(8);
+        if (isGroup) { toggleTrayPopup(); return; }
+        if (trayPopup && !trayPopup.hidden) closeTrayPopup();
+        selectSymbol(idx);
       });
       trayItems.appendChild(b);
     });
+    buildTrayPopup();
   }
+  // 팝업 밖(도면·툴바·모달 등)을 누르면 팝업을 닫는다 (캡처 단계)
+  document.addEventListener('pointerdown', function (e) {
+    if (!trayPopup || trayPopup.hidden) return;
+    var t = e.target;
+    if (trayPopup.contains(t)) return;
+    var slot = trayItems.querySelector('.tray-item[data-slot="' + TRAY_GROUP_SLOT + '"]');
+    if (slot && slot.contains(t)) return;
+    closeTrayPopup();
+  }, true);
 
   // ── 도구 전환 ──────────────────────────────────────────────────────────
   function isFreehandPen() { return tool === 'pen' && (penMode === 'est-pen' || penMode === 'new-pen'); }
@@ -1562,6 +1680,7 @@
   }
 
   function setTool(name) {
+    closeTrayPopup();   // v22: 도구를 바꿀 때 받이 팝업도 닫는다
     if (tool === name) { updatePenMenu(); return; }
     lastStampedSymbolId = null;   // v7 A안: 다른 도구/탭으로 전환하면 연속 입력 확인 초기화
     if (rotating) cancelRotating();
@@ -1598,6 +1717,12 @@
       if (name === 'pen') {
         setTool('pen');
         updatePenMenu();
+        return;
+      }
+      if (name === 'text') {
+        // v22 #3: 글자 버튼을 누르면 곧바로 글자 입력·선택창을 연다 (도면 탭 전에 먼저 고름)
+        if (tool !== 'text') setTool('text');
+        openTextModal(null);
         return;
       }
       setTool(name);
@@ -1871,7 +1996,7 @@
   // v21: 모든 모달이 닫혀 있고 PDF가 열려 있을 때만 [찾기] 버튼 표시
   function anyModalOpen() {
     var list = [textModal, numberModal, saveModal, infoModal, dupSymbolModal, photoModal, photoResetModal,
-      wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, searchModal, photoWarnModal];
+      wlModal, wlSettingsModal, wlRowModal, wlDelRowModal, wlDelColModal, searchModal, photoWarnModal, backConfirmModal];
     for (var i = 0; i < list.length; i++) { if (list[i] && !list[i].hidden) return true; }
     return false;
   }
@@ -1885,11 +2010,13 @@
     return performance.now() - (el._openedAt || 0) > MODAL_CLICK_GUARD_MS;
   }
   function closeTopModal() {
+    if (backConfirmModal && !backConfirmModal.hidden) { closeBackConfirm(); return true; }
     if (searchModal && !searchModal.hidden) { closeSearchModal(); return true; }
     if (photoWarnModal && !photoWarnModal.hidden) { cancelPhotoWarn(); return true; }
     if (!dupSymbolModal.hidden) { closeDupModal(false); return true; }
     if (photoResetModal && !photoResetModal.hidden) { closePhotoResetConfirm(); return true; }
     if (!photoModal.hidden) { closePhotoModal(); return true; }
+    if (wlDelColModal && !wlDelColModal.hidden) { closeWlDelColModal(); return true; }
     if (!wlDelRowModal.hidden) { closeWlDelRowModal(); return true; }
     if (!wlRowModal.hidden) { markModalClosed(wlRowModal); return true; }
     if (!wlModal.hidden) { closeWlModal(); return true; }
@@ -1901,7 +2028,10 @@
     return false;
   }
   window.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' || e.key === 'Esc') { if (closeTopModal()) e.preventDefault(); }
+    if (e.key === 'Escape' || e.key === 'Esc') {
+      if (trayPopup && !trayPopup.hidden) { closeTrayPopup(); e.preventDefault(); return; }
+      if (closeTopModal()) e.preventDefault();
+    }
   });
 
   // ── 글자 모달 ──────────────────────────────────────────────────────────
@@ -1915,8 +2045,12 @@
         b.dataset.preset = label;
         b.textContent = label;
         b.addEventListener('click', function () {
-          if (!modalClickAllowed(textModal) || !pendingText) return;
-          placeTextFromChip(label);
+          if (!modalClickAllowed(textModal)) return;
+          if (pendingText) { placeTextFromChip(label); return; }   // 도면 탭해서 연 경우: 바로 배치 (기존)
+          // v22: 글자 버튼에서 먼저 연 경우: 고른 글자를 대기시키고 닫은 뒤 도면 탭으로 배치
+          var text = label;
+          if (label === '부속' && numbering.lastPlaced != null) text = String(numbering.lastPlaced) + '부속';
+          setPendingTextChoice(text, textBg.checked);
         });
         rowEl.appendChild(b);
       });
@@ -1926,9 +2060,16 @@
   }
   function openTextModal(p) {
     clearPointers();
-    pendingText = p;
-    textInput.value = '';
-    textBg.checked = false;
+    pendingText = p || null;
+    if (pendingText) {
+      // 도면을 탭해서 연 경우(기존 흐름): 직접 입력은 빈칸부터
+      textInput.value = '';
+      textBg.checked = false;
+    } else {
+      // v22: 글자 버튼을 먼저 눌러 연 경우 — 대기 중인 글자가 있으면 미리 채워 바꿀 수 있게
+      textInput.value = pendingTextChoice ? pendingTextChoice.text : '';
+      textBg.checked = !!(pendingTextChoice && pendingTextChoice.bg);
+    }
     // 자동 포커스 금지 — 안드로이드 소프트 키보드는 '직접 입력' 칸을 직접 탭했을 때만 올라온다
     try { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); } catch (e) {}
     markModalOpen(textModal);
@@ -1957,12 +2098,47 @@
     if (label === '부속' && numbering.lastPlaced != null) text = String(numbering.lastPlaced) + '부속';
     addTextAnn(text, textBg.checked);
   }
+  // v22: 글자 버튼에서 먼저 고른 대기 글자 — 도면을 탭하면 바로 배치
+  function updateTextBadge() {
+    if (!textBadge) return;
+    if (!pendingTextChoice) { textBadge.hidden = true; textBadge.textContent = ''; textBadge.title = ''; return; }
+    var t = pendingTextChoice.text;
+    textBadge.textContent = t.length > 6 ? t.slice(0, 5) + '…' : t;
+    textBadge.title = t;
+    textBadge.hidden = false;
+  }
+  function setPendingTextChoice(text, bg) {
+    text = String(text == null ? '' : text).trim();
+    if (!text) return false;
+    pendingTextChoice = { text: text, bg: !!bg };
+    updateTextBadge();
+    closeTextModal();
+    toast('"' + text + '" — 도면을 탭해 배치하세요');
+    vibrate(10);
+    return true;
+  }
+  function placePendingTextAt(p) {
+    if (!pendingTextChoice) return;
+    pushHistory();
+    annotations.push({
+      type: 'text', uid: uid(), page: pageNum, x: p.x, y: p.y,
+      text: pendingTextChoice.text, size: TEXT_STYLE.size, bg: !!pendingTextChoice.bg, color: TEXT_STYLE.color,
+      ownerNum: numbering.lastPlaced != null ? numbering.lastPlaced : null
+    });
+    commit();
+    vibrate(10);
+  }
   textCancel.addEventListener('click', function () { closeTextModal(); });
   textOk.addEventListener('click', function () {
     if (!modalClickAllowed(textModal)) return;
     var t = textInput.value.trim();
-    if (!t) { closeTextModal(); return; }
-    addTextAnn(t, textBg.checked);
+    if (!t) {
+      if (pendingText) closeTextModal();
+      else toast('글자를 입력하거나 버튼을 고르세요');
+      return;
+    }
+    if (pendingText) addTextAnn(t, textBg.checked);
+    else setPendingTextChoice(t, textBg.checked);
   });
   textInput.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); textOk.click(); }
@@ -3102,7 +3278,9 @@
       }
       stampSymbol(p);
     } else if (tool === 'text') {
-      openModalLater(function () { openTextModal(p); });
+      // v22: 먼저 고른 대기 글자가 있으면 이 탭에서 바로 배치, 없으면 기존처럼 선택창을 연다
+      if (pendingTextChoice) placePendingTextAt(p);
+      else openModalLater(function () { openTextModal(p); });
     } else if (tool === 'link' || tool === 'drain') {
       addPolyPoint(p);
     } else if (tool === 'pen') {
@@ -3888,6 +4066,7 @@
   // v9: 추가 행 삭제 (1초 꾹) / 작업일보 자동 입력
   var wlRowPress = null;
   var wlPendingDelKey = null;
+  var wlPendingDelCi = -1;   // v22: 빈 열 삭제 확인 대기 열 index
 
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -4290,6 +4469,67 @@
   });
   wlDelRowModal.addEventListener('click', function (e) { if (e.target === wlDelRowModal && modalClickAllowed(wlDelRowModal)) closeWlDelRowModal(); });
 
+  // ── v22: 작업일보 빈(회색) 열 삭제 — 일련번호 머리글 0.45초 꾹 ────────────
+  //  도면에 실제로 찍힌 번호와 연결된(serial 있음) 열은 기존대로 그 번호로 이동.
+  //  serial === '' 인 빈 자리표시열(도면 번호 없음)만 삭제 확인창을 연다.
+  function wlColHasPlacedNumber(ci, col) {
+    if (col && String(col.serial || '').trim() !== '') return true;
+    var auto = wlAutoSerial(ci);
+    if (!auto) return false;
+    // 다른 열이 이미 그 번호를 가지고 있으면 이 빈 열은 자리표시열이다
+    var claimedByOther = false;
+    if (wl && wl.cols) {
+      wl.cols.forEach(function (c, i) {
+        if (i !== ci && c && String(c.serial || '').trim() === auto) claimedByOther = true;
+      });
+    }
+    if (claimedByOther) return false;
+    for (var i = 0; i < annotations.length; i++) {
+      var a = annotations[i];
+      if (a.type === 'number' && a.text && normalizeNumberQuery(a.text) === normalizeNumberQuery(auto)) return true;
+    }
+    return false;
+  }
+  function wlColIsEmptyPlaceholder(ci, col) {
+    if (!wl || !wl.cols || !col) return false;
+    return !wlColHasPlacedNumber(ci, col);
+  }
+  function wlDelColDisplaySerial(ci, col) {
+    return String((col && col.serial) || wlAutoSerial(ci) || '').trim();
+  }
+  function openWlDelColModal(ci) {
+    if (!wl || !wl.cols || !wl.cols[ci]) return;
+    if (!wlColIsEmptyPlaceholder(ci, wl.cols[ci])) return;
+    wlPendingDelCi = ci;
+    if (wlDelColName) wlDelColName.textContent = wlDelColDisplaySerial(ci, wl.cols[ci]) + ' 열을 삭제할까요?';
+    clearPointers();
+    markModalOpen(wlDelColModal);
+  }
+  function closeWlDelColModal() {
+    if (wlDelColModal && !wlDelColModal.hidden) markModalClosed(wlDelColModal);
+    wlPendingDelCi = -1;
+  }
+  function deleteWorklogCol(ci) {
+    if (!wl || !wl.cols || !wl.cols[ci]) return;
+    if (!wlColIsEmptyPlaceholder(ci, wl.cols[ci])) return;
+    var label = wlDelColDisplaySerial(ci, wl.cols[ci]);
+    if (wlCopy) cancelWlCopy();
+    if (wlEditingDone && wlEditingDone.ci === ci) wlEditingDone = null;
+    wl.cols.splice(ci, 1);
+    saveWorklog();
+    renderWorklog();
+    toast(label + ' 열을 삭제했어요');
+    vibrate(10);
+  }
+  wlDelColCancel.addEventListener('click', function () { if (!modalClickAllowed(wlDelColModal)) return; closeWlDelColModal(); });
+  wlDelColOk.addEventListener('click', function () {
+    if (!modalClickAllowed(wlDelColModal)) return;
+    var ci = wlPendingDelCi;
+    closeWlDelColModal();
+    if (ci >= 0) deleteWorklogCol(ci);
+  });
+  wlDelColModal.addEventListener('click', function (e) { if (e.target === wlDelColModal && modalClickAllowed(wlDelColModal)) closeWlDelColModal(); });
+
   // ── v8: 같은 행 탭 복사 / 0.5초 꾹 편집 ─────────────────────────────────
   function wlCellFromEvent(e) {
     var el = e.target && e.target.closest ? e.target.closest('td.wl-td') : null;
@@ -4457,7 +4697,9 @@
         if (hp.inp) { try { hp.inp.readOnly = false; } catch (e) {} }
         wlSuppressClickUntil = performance.now() + 800;
         vibrate(14);
-        wlHeaderJump(hp.ci);
+        // v22: 빈 자리표시열이면 삭제 확인, 실제 세대 열이면 그 번호로 이동
+        if (wlColIsEmptyPlaceholder(hp.ci, wl.cols[hp.ci])) openWlDelColModal(hp.ci);
+        else wlHeaderJump(hp.ci);
       }, WL_HEADER_HOLD_MS);
       wlPress = hp;
       return;
@@ -5137,9 +5379,11 @@
     open = !!open;
     if (open === worklogOpen) return;
     worklogOpen = open;
+    closeTrayPopup();   // v22
     if (!wlModal.hidden) closeWlModal();
     if (!wlSettingsModal.hidden) markModalClosed(wlSettingsModal);
     if (!wlRowModal.hidden) markModalClosed(wlRowModal);
+    if (wlDelColModal && !wlDelColModal.hidden) closeWlDelColModal();
     if (!wlDelRowModal.hidden) closeWlDelRowModal();
     cancelWlCopy();
     if (open) {
@@ -5172,6 +5416,7 @@
   var resizeTimer = null;
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
+      positionTrayPopup();   // v22
       if (!pdfJsDoc) { draw(); return; }
       if (!fitted) fitView();
       clampView();
@@ -5181,6 +5426,7 @@
     }).observe(stage);
   } else {
     window.addEventListener('resize', function () {
+      positionTrayPopup();   // v22
       if (pdfJsDoc) { clampView(); draw(); scheduleSharpen(SHARPEN_DELAY); }
     });
   }
@@ -5765,9 +6011,60 @@
     return out;
   }
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // v22 #4: 안드로이드 < 뒤로가기 연동 (history 보호 항목 + popstate)
+  //  1순위 모달 닫기 → 2순위 작업일보 닫고 PDF로 → 3순위 PDF 기본 화면: 이동/종료 확인
+  // ══════════════════════════════════════════════════════════════════════════
+  var backExitArmed = false;
+  function isBackGuardState() { return !!(window.history.state && window.history.state.pdfmarkGuard); }
+  function ensureBackGuard() {
+    if (isBackGuardState()) return false;
+    try { window.history.pushState({ pdfmarkGuard: true }, ''); return true; } catch (e) { return false; }
+  }
+  function openBackConfirm() {
+    if (!backConfirmModal) return;
+    clearPointers();
+    markModalOpen(backConfirmModal);
+  }
+  function closeBackConfirm() {
+    if (backConfirmModal && !backConfirmModal.hidden) markModalClosed(backConfirmModal);
+  }
+  function backModalGoWorklog() {
+    closeBackConfirm();
+    setWorklogOpen(true);
+    ensureBackGuard();
+  }
+  function backModalCancel() {
+    closeBackConfirm();
+    ensureBackGuard();
+  }
+  function backModalExit() {
+    closeBackConfirm();
+    backExitArmed = true;
+    setTimeout(function () { backExitArmed = false; }, 600);
+    try { window.history.back(); } catch (e) {}
+  }
+  function handleBackPopState() {
+    if (backExitArmed) { backExitArmed = false; return; }
+    if (pinLock && !pinLock.hidden) { ensureBackGuard(); return; }
+    // 1순위: 열린 모달을 닫고 앱에 머문다
+    if (anyModalOpen()) { closeTopModal(); ensureBackGuard(); return; }
+    // 2순위: 작업일보 → PDF 도면으로
+    if (worklogOpen) { setWorklogOpen(false); ensureBackGuard(); return; }
+    // 3순위: PDF 기본 화면 → 이동/종료 확인
+    openBackConfirm();
+    ensureBackGuard();
+  }
+  window.addEventListener('popstate', handleBackPopState);
+  if (backExitBtn) backExitBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalExit(); });
+  if (backCancelBtn) backCancelBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalCancel(); });
+  if (backWorklogBtn) backWorklogBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalGoWorklog(); });
+  if (backConfirmModal) backConfirmModal.addEventListener('click', function (e) { if (e.target === backConfirmModal && modalClickAllowed(backConfirmModal)) backModalCancel(); });
+
   // ── 초기화 ─────────────────────────────────────────────────────────────
   document.documentElement.dataset.theme = 'light';
   initPinLock();
+  ensureBackGuard();   // v22: 안드로이드 뒤로가기 보호 항목 (한 겹)
   loadNumberCfg();
   loadPhotoCounts();   // v21: 사진 부족 빨간 점·CSV 사진번호를 위해 시작 시 한 번 읽는다
   loadWorklog();
@@ -5976,6 +6273,82 @@
     photoFileNameList: photoFileNameList,
     loadPhotoCounts: loadPhotoCounts,
     jumpToNumber: jumpToNumber,
+    // v22 테스트/디버그용 읽기 전용 상태
+    getTrayState: function () {
+      var slots = trayItems ? Array.prototype.map.call(trayItems.children, function (el, i) {
+        var idx = parseInt(el.dataset.idx, 10);
+        var sym = Symbols.SYMBOLS[idx];
+        var r = el.getBoundingClientRect();
+        var lbl = el.querySelector('.tlabel');
+        return { slot: i, idx: idx, id: sym.id, name: sym.name, num: sym.num,
+          label: lbl ? lbl.textContent : '', aria: el.getAttribute('aria-label'),
+          hasMore: !!el.querySelector('.tray-more'), on: el.classList.contains('on'),
+          left: r.left, top: r.top, w: r.width, h: r.height };
+      }) : [];
+      var popRect = null;
+      if (trayPopup && !trayPopup.hidden) {
+        var pr = trayPopup.getBoundingClientRect();
+        popRect = { left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom, w: pr.width, h: pr.height };
+      }
+      var tr = symbolTray ? symbolTray.getBoundingClientRect() : null;
+      return {
+        slots: slots,
+        popupOpen: trayPopup ? !trayPopup.hidden : false,
+        popupButtons: trayPopupItems ? Array.prototype.map.call(trayPopupItems.children, function (b) {
+          var idx = parseInt(b.dataset.idx, 10);
+          var r = b.getBoundingClientRect();
+          return { idx: idx, id: Symbols.SYMBOLS[idx].id, name: Symbols.SYMBOLS[idx].name,
+            label: b.querySelector('.tray-pop-label') ? b.querySelector('.tray-pop-label').textContent : b.textContent.trim(),
+            on: b.classList.contains('on'), left: r.left, top: r.top, w: r.width, h: r.height };
+        }) : [],
+        popupRect: popRect,
+        trayRect: tr ? { left: tr.left, top: tr.top, right: tr.right, bottom: tr.bottom, w: tr.width, h: tr.height } : null,
+        symbol: Symbols.SYMBOLS[currentSymbol].id,
+        currentSymbol: currentSymbol
+      };
+    },
+    getTextState: function () {
+      var r = (textModal && !textModal.hidden) ? textModal.querySelector('.modal-card').getBoundingClientRect() : null;
+      return {
+        tool: tool,
+        modalOpen: textModal ? !textModal.hidden : false,
+        title: textModal ? (textModal.querySelector('h3') ? textModal.querySelector('h3').textContent.trim() : '') : '',
+        inputValue: textInput ? textInput.value : '',
+        bgChecked: textBg ? !!textBg.checked : false,
+        pending: pendingText ? JSON.parse(JSON.stringify(pendingText)) : null,
+        pendingChoice: pendingTextChoice ? JSON.parse(JSON.stringify(pendingTextChoice)) : null,
+        badgeHidden: textBadge ? !!textBadge.hidden : true,
+        badgeText: textBadge ? textBadge.textContent : '',
+        badgeTitle: textBadge ? (textBadge.title || '') : '',
+        modalRect: r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null,
+        buttons: [textCancel, textOk].map(function (b) { return b ? b.textContent.trim() : null; })
+      };
+    },
+    getWlDelColState: function () {
+      return {
+        open: wlDelColModal ? !wlDelColModal.hidden : false,
+        title: wlDelColModal ? (wlDelColModal.querySelector('h3') ? wlDelColModal.querySelector('h3').textContent.trim() : '') : '',
+        msg: wlDelColName ? wlDelColName.textContent : '',
+        pendingCi: wlPendingDelCi,
+        buttons: [wlDelColCancel, wlDelColOk].map(function (b) { return b ? b.textContent.trim() : null; }),
+        okClass: wlDelColOk ? wlDelColOk.className : ''
+      };
+    },
+    getBackState: function () {
+      var r = (backConfirmModal && !backConfirmModal.hidden) ? backConfirmModal.querySelector('.modal-card').getBoundingClientRect() : null;
+      return {
+        guard: isBackGuardState(),
+        modalOpen: backConfirmModal ? !backConfirmModal.hidden : false,
+        title: (backConfirmModal && !backConfirmModal.hidden) ? backConfirmModal.querySelector('h3').textContent.trim() : '',
+        msg: backConfirmMsg ? backConfirmMsg.textContent.trim() : '',
+        buttons: [backExitBtn, backCancelBtn, backWorklogBtn].map(function (b) { return b ? b.textContent.trim() : null; }),
+        exitArmed: backExitArmed,
+        historyLength: window.history.length,
+        worklogOpen: worklogOpen,
+        anyModal: anyModalOpen(),
+        modalRect: r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null
+      };
+    },
     getWlScroll: function () { return wlScroll ? { left: wlScroll.scrollLeft, max: wlScroll.scrollWidth - wlScroll.clientWidth } : null; },
     buildWorklogCsv: buildWorklogCsv,
     setWorklogOpen: setWorklogOpen,
