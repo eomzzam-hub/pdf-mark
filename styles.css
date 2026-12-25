@@ -564,6 +564,24 @@ button, select, textarea, input { font-family: inherit; }
 .wl-input:focus { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent-border); }
 .wl-input[readonly] { cursor: pointer; }
 .wl-input::placeholder { color: var(--input-ph); opacity: .95; font-weight: 600; }
+/* v24: 도엽번호 우측 접기/펼치기 화살표 — 왼쪽 라벨 칸 폭(104px)은 그대로, 버튼은 절대 위치 */
+.wl-table th.wl-rowlabel.wl-rowlabel-hasfold { padding-right: 26px; }
+.wl-fold-btn {
+  position: absolute; right: 0; top: 0; bottom: 0; width: 26px;
+  display: flex; align-items: center; justify-content: center;
+  margin: 0; padding: 0; border: none; background: transparent;
+  color: var(--text-mute); cursor: pointer; touch-action: manipulation;
+}
+.wl-fold-btn:active { color: var(--accent-text); }
+.wl-fold-btn svg { width: 10px; height: 7px; display: block; transition: transform .15s ease; }
+.wl-fold-btn[data-state="open"] svg { transform: rotate(180deg); }
+/* v24: 도로명 주소 2줄 칸 — 열 폭 100px 그대로, 스크롤바 없이 두 줄 표시 */
+.wl-input.wl-road {
+  display: block; height: 30px; padding: 1px 3px;
+  font-size: 11px; line-height: 1.15; letter-spacing: -0.3px;
+  resize: none; overflow: hidden; white-space: pre-wrap;
+  word-break: keep-all; overflow-wrap: anywhere; text-align: center;
+}
 .wl-val {
   min-height: 30px; padding: 4px 5px;
   display: flex; align-items: center; justify-content: center; text-align: center;

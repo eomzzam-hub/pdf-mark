@@ -4231,6 +4231,42 @@
   var wlRowPress = null;
   var wlPendingDelKey = null;
   var wlPendingDelCi = -1;   // v22: 빈 열 삭제 확인 대기 열 index
+  // v24: 도엽번호 우측 화살표 — 동/리·지번 접기/펼치기 (불러올 때 기본 접힘)
+  var wlDongriOpen = false;
+  var WL_FOLD_KEYS = ['dongri', 'jibun'];
+  // v24: 도로명 주소 공백 정리 — newline/여러 공백을 한 칸으로, 앞뒤 공백 제거
+  function normalizeRoadAddr(v) {
+    return String(v == null ? '' : v).replace(/[\s\u00A0]+/g, ' ').trim();
+  }
+  // v24: 도로명 주소 표시용 — 첫 공백(거리명 ↔ 번호)에서 두 줄로 나눈다 (예: '도경로지촌1길 107' → '도경로지촌1길\n107')
+  function wlRoadAddrDisplay(v) {
+    var s = normalizeRoadAddr(v);
+    if (!s) return '';
+    var i = s.search(/\s/);
+    if (i < 0) return s;
+    return s.slice(0, i) + '\n' + s.slice(i + 1);
+  }
+  // v24: 도로명 주소 2줄 칸 높이 맞춤 (기본 30px, 내용이 넘치면 늘림 · 스크롤바 없음)
+  function wlRoadAutoSize(el) {
+    if (!el) return;
+    el.style.height = '30px';
+    var h = el.scrollHeight;
+    if (h > 30) el.style.height = Math.min(h, 60) + 'px';
+  }
+  function applyWorklogDongriFold() {
+    if (!wlTable) return;
+    WL_FOLD_KEYS.forEach(function (k) {
+      var tr = wlTable.querySelector('tr[data-key="' + k + '"]');
+      if (tr) tr.hidden = !wlDongriOpen;
+    });
+    var btn = wlTable.querySelector('th.wl-rowlabel .wl-fold-btn');
+    if (btn) {
+      btn.dataset.state = wlDongriOpen ? 'open' : 'closed';
+      btn.setAttribute('aria-expanded', wlDongriOpen ? 'true' : 'false');
+      btn.setAttribute('aria-label', wlDongriOpen ? '동/리·지번 접기' : '동/리·지번 펼치기');
+      btn.title = wlDongriOpen ? '동/리·지번 접기' : '동/리·지번 펼치기';
+    }
+  }
 
   function escHtml(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -4273,6 +4309,7 @@
       } else if (row.type === 'special' && row.kind === 'roadWidth') {
         if (typeof c.roadCond === 'string') c.roadCond = wlStripNum(c.roadCond);
       }
+      if (row.key === 'roadAddr') c.roadAddr = normalizeRoadAddr(c.roadAddr);   // v24
     });
   }
   function loadWorklog() {
@@ -4402,7 +4439,9 @@
     if (row.type === 'text') {
       if (row.key === 'serial') return col.serial || wlAutoSerial(ci);
       var v = col[row.key];
-      return (v != null && v !== '') ? v : wlTextPlaceholder(row, ci);
+      var out = (v != null && v !== '') ? v : wlTextPlaceholder(row, ci);
+      if (row.key === 'roadAddr') return normalizeRoadAddr(out);   // v24: CSV 는 항상 한 줄·공백 하나
+      return out;
     }
     return wlDisplayValue(row, col, ci);
   }
@@ -4432,7 +4471,7 @@
       Array.prototype.forEach.call(tds, function (td) {
         td.classList.toggle('wl-done', st === 'done');
         td.classList.toggle('wl-current', st === 'current');
-        var inp = td.querySelector('input.wl-input');
+        var inp = td.querySelector('.wl-input');
         if (inp && td.dataset.key !== 'serial') {
           var editingThis = wlEditingDone && wlEditingDone.ci === ci && wlEditingDone.key === td.dataset.key;
           inp.readOnly = (st === 'done') && !editingThis;
@@ -4451,9 +4490,25 @@
       var tr = document.createElement('tr');
       tr.dataset.key = row.key;
       if (row.custom) { tr.dataset.custom = '1'; tr.dataset.customKey = row.customKey; }
+      if (WL_FOLD_KEYS.indexOf(row.key) >= 0 && !wlDongriOpen) tr.hidden = true;   // v24: 기본 접힘
       var lth = document.createElement('th'); lth.className = 'wl-rowlabel';
       var a = document.createElement('span'); a.className = 'wl-rl'; a.textContent = row.label; lth.appendChild(a);
       if (row.hint) { var h = document.createElement('span'); h.className = 'wl-rh'; h.textContent = row.hint; lth.appendChild(h); }
+      if (row.key === 'mapNo') {
+        // v24: 도엽번호 우측 작은 화살표(▼ 접힘 / ▲ 펼침) — 왼쪽 라벨 칸 폭은 그대로(104px)
+        lth.classList.add('wl-rowlabel-hasfold');
+        var fb = document.createElement('button');
+        fb.type = 'button'; fb.className = 'wl-fold-btn';
+        fb.innerHTML = '<svg viewBox="0 0 12 8" aria-hidden="true"><path d="M1.5 1.5 L6 6.2 L10.5 1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        fb.addEventListener('pointerdown', function (e) { e.stopPropagation(); });
+        fb.addEventListener('click', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          wlDongriOpen = !wlDongriOpen;
+          applyWorklogDongriFold();
+          vibrate(8);
+        });
+        lth.appendChild(fb);
+      }
       tr.appendChild(lth);
       wl.cols.forEach(function (col, ci) {
         var td = document.createElement('td'); td.className = 'wl-td'; td.dataset.col = String(ci); td.dataset.key = row.key;
@@ -4462,13 +4517,23 @@
         if (wlCopy && wlCopy.ci === ci && wlCopy.key === row.key) td.classList.add('wl-copy-src');
         if (row.type === 'text') {
           td.classList.add('wl-td-text');
-          var inp = document.createElement('input');
-          inp.type = 'text'; inp.className = 'wl-input'; inp.autocomplete = 'off'; inp.spellcheck = false;
+          var isRoad = row.key === 'roadAddr';   // v24: 도로명 주소는 2줄 textarea (열 폭 100px 유지)
+          var inp = document.createElement(isRoad ? 'textarea' : 'input');
+          if (isRoad) { inp.rows = 2; inp.className = 'wl-input wl-road'; inp.value = wlRoadAddrDisplay(col.roadAddr); }
+          else { inp.type = 'text'; inp.className = 'wl-input'; inp.value = col[row.key] != null ? String(col[row.key]) : ''; }
+          inp.autocomplete = 'off'; inp.spellcheck = false;
           inp.dataset.col = String(ci); inp.dataset.key = row.key;
-          inp.value = col[row.key] != null ? String(col[row.key]) : '';
           inp.placeholder = wlTextPlaceholder(row, ci);
           if (statuses[ci] === 'done' && row.key !== 'serial') inp.readOnly = true;
           inp.addEventListener('input', function () {
+            if (isRoad) {
+              // v24: 입력 중에는 앞뒤 공백(타이핑 중인 칸)은 살리고 줄바꿈·겹공백만 정리
+              wl.cols[ci].roadAddr = String(inp.value || '').replace(/[\r\n]+/g, ' ').replace(/\u00A0/g, ' ').replace(/ {2,}/g, ' ');
+              wlMarkManual(ci, 'roadAddr');
+              saveWorklog();
+              wlRoadAutoSize(inp);
+              return;
+            }
             wl.cols[ci][row.key] = inp.value;
             wlMarkManual(ci, row.key);
             if (row.isDate) wlLastSurveyDate = inp.value.trim();
@@ -4477,8 +4542,19 @@
           });
           inp.addEventListener('blur', function () {
             if (wlEditingDone && wlEditingDone.inp === inp) wlEditingDone = null;
+            if (isRoad) {
+              // v24: 편집 끝나면 공백 하나로 정리하고 다시 2줄로 보여 준다
+              var norm = normalizeRoadAddr(inp.value);
+              wl.cols[ci].roadAddr = norm;
+              inp.value = wlRoadAddrDisplay(norm);
+              saveWorklog();
+              wlRoadAutoSize(inp);
+            }
             if (wlColStatus(ci, wl.cols[ci]) === 'done' && row.key !== 'serial') inp.readOnly = true;
           });
+          if (isRoad) {
+            inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+          }
           td.appendChild(inp);
         } else {
           td.classList.add('wl-td-choice');
@@ -4498,6 +4574,8 @@
       tbody.appendChild(tr);
     });
     wlTable.appendChild(tbody);
+    Array.prototype.forEach.call(wlTable.querySelectorAll('textarea.wl-road'), wlRoadAutoSize);
+    applyWorklogDongriFold();
     wlScroll.scrollLeft = prevLeft; wlScroll.scrollTop = prevTop;
     updateCopyBar();
   }
@@ -4505,13 +4583,17 @@
     var row = WL_ROW_MAP[key]; var col = wl && wl.cols && wl.cols[ci];
     if (!col) return;
     if (!row) {
-      var inpC = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
+      var inpC = wlTable.querySelector('.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
       if (inpC) inpC.value = col[key] != null ? String(col[key]) : '';
       return;
     }
     if (row.type === 'text') {
-      var inp = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
-      if (inp) { inp.value = col[key] || ''; inp.placeholder = wlTextPlaceholder(row, ci); }
+      var inp = wlTable.querySelector('.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
+      if (inp) {
+        inp.value = key === 'roadAddr' ? wlRoadAddrDisplay(col[key]) : (col[key] || '');
+        inp.placeholder = wlTextPlaceholder(row, ci);
+        if (key === 'roadAddr') wlRoadAutoSize(inp);
+      }
     } else {
       var el = wlTable.querySelector('.wl-val[data-col="' + ci + '"][data-key="' + key + '"]');
       if (el) {
@@ -4715,7 +4797,10 @@
     if (!col) return '';
     var row = WL_ROW_MAP[key];
     if (row) {
-      if (row.type === 'text') return String(col[key] || '').trim();
+      if (row.type === 'text') {
+        if (row.key === 'roadAddr') return normalizeRoadAddr(col[key]);
+        return String(col[key] || '').trim();
+      }
       return wlDisplayValue(row, col, ci);
     }
     return String(col[key] || '').trim();
@@ -4729,7 +4814,7 @@
   function wlCopyValueFor(ci, key) {
     var raw = wlCellValueText(ci, key);
     if (key === 'roadAddr') {
-      var t = String(raw == null ? '' : raw).trim();
+      var t = normalizeRoadAddr(raw);
       var m = t.match(/\s/);
       if (m && m.index >= 0) return t.slice(0, m.index + 1);
       return t;
@@ -4774,12 +4859,14 @@
       wlMarkManual(tci, key);
       wlUpdateCell(tci, key);
       saveWorklog();
-      var inp = wlTable.querySelector('input.wl-input[data-col="' + tci + '"][data-key="' + key + '"]');
+      var inp = wlTable.querySelector('.wl-input[data-col="' + tci + '"][data-key="' + key + '"]');
       if (inp) {
+        inp.value = wlCopy.val;   // v24: 접두어 뒤 공백까지 유지해 이어서 번호만 입력
         wlEditingDone = { ci: tci, key: key, inp: inp };
         inp.readOnly = false;
         try { inp.focus(); } catch (e) {}
         try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+        wlRoadAutoSize(inp);
       }
       toast('도로명 붙여넣기 · 이어서 입력하세요');
       vibrate(10);
@@ -4809,7 +4896,7 @@
   function wlOpenEditForCell(ci, key) {
     var row = WL_ROW_MAP[key];
     if (!row || row.type === 'text') {
-      var inp = wlTable.querySelector('input.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
+      var inp = wlTable.querySelector('.wl-input[data-col="' + ci + '"][data-key="' + key + '"]');
       if (inp) {
         wlEditingDone = { ci: ci, key: key, inp: inp };
         inp.readOnly = false;
