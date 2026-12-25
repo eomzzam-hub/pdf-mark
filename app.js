@@ -247,6 +247,7 @@
   var wlSetSurveyDate = $('#wlSetSurveyDate');
   var wlSetArea = $('#wlSetArea');
   var wlSetDistrict = $('#wlSetDistrict');
+  var wlSetWorker = $('#wlSetWorker');         // v26: 작업자 (파일명 · 드라이브 폴더용, 조사자 HT와 별도)
   var wlSetAddrRadius = $('#wlSetAddrRadius');   // v23: 주소 검색 반경(mm)
   var wlSetDriveUrl = $('#wlSetDriveUrl');       // v25: 드라이브 백업 주소
   var wlRestoreBtn = $('#wlRestoreBtn');         // v25: 백업 파일 복원 (.json)
@@ -2498,6 +2499,11 @@
       savePhotoCounts();
       updatePhotoModal();
     }
+    // 작업자 (v26) — 백업에 없으면(구버전 .json) 현재 값 유지
+    if (typeof data.workerName === 'string') {
+      setWorkerName(data.workerName);
+      if (wlSetWorker) wlSetWorker.value = workerName;
+    }
     // 작업일보
     if (data.worklog && typeof data.worklog === 'object') {
       wl = null;
@@ -4020,12 +4026,27 @@
       URL.revokeObjectURL(url);
     }, 4000);
   }
+  // v26: 작업자 이름 — 파일명·드라이브 폴더 구분 전용 (조사자 HT와 별도, CSV 조사자 값에는 영향 없음)
+  var WORKER_NAME_KEY = 'pdfmark:workerName:v1';
+  function sanitizeWorkerName(v) {
+    return String(v == null ? '' : v).replace(/[\\/:*?"<>|]/g, '_').replace(/^\s+|\s+$/g, '');
+  }
+  var workerName = '';
+  try { workerName = sanitizeWorkerName(localStorage.getItem(WORKER_NAME_KEY) || ''); } catch (e) {}
+  function getWorkerName() { return workerName; }
+  function setWorkerName(v) {
+    workerName = sanitizeWorkerName(v);
+    try { localStorage.setItem(WORKER_NAME_KEY, workerName); } catch (e) {}
+    return workerName;
+  }
   function timestampName() {
     var dt = new Date();
     function p2(n) { return (n < 10 ? '0' : '') + n; }
     return dt.getFullYear() + p2(dt.getMonth() + 1) + p2(dt.getDate()) + '_' + p2(dt.getHours()) + p2(dt.getMinutes());
   }
   // v25: 파일명 시간순 통일 — {YYYYMMDD_HHMM}_{도면명}[_작업일보|_복원백업|_마킹].{ext}
+  // v26: 작업자가 있으면 타임스탬프 바로 뒤·도면명 앞에 `{작업자}_` 삽입
+  //   예) 20261225_2300_zam_도면명.dxf · 비우면 v25와 100% 동일
   //  · 도면명(pdfBaseName): pdfName 에서 .pdf 제거 + 파일명 금지문자 치환 + 공백만 정리(긴 접미사는 그대로 둔다)
   function pdfBaseName() {
     var n = String(pdfName || 'drawing').replace(/\.pdf$/i, '');
@@ -4035,23 +4056,25 @@
   function exportFileNames(ts) {
     var t = ts || timestampName();
     var b = pdfBaseName();
+    var w = workerName ? workerName + '_' : '';
     return {
-      dxf: t + '_' + b + '.dxf',
-      csv: t + '_' + b + '_작업일보.csv',
-      json: t + '_' + b + '_복원백업.json',
-      pdf: t + '_' + b + '_마킹.pdf'
+      dxf: t + '_' + w + b + '.dxf',
+      csv: t + '_' + w + b + '_작업일보.csv',
+      json: t + '_' + w + b + '_복원백업.json',
+      pdf: t + '_' + w + b + '_마킹.pdf'
     };
   }
-  // v25: 100% 무손실 복원용 백업 JSON (스키마 고정)
+  // v25: 100% 무손실 복원용 백업 JSON (스키마 고정) — v26: workerName 추가
   function buildBackupData() {
     if (!wl) loadWorklog();
     loadPhotoCounts();
     return {
       app: 'pdf-mark',
-      version: 25,
+      version: 26,
       savedAt: new Date().toISOString(),
       pdfName: pdfName,
       pdfSize: pdfSize,
+      workerName: workerName,
       annotations: JSON.parse(JSON.stringify(annotations)),
       page: pageNum,
       numberCfg: { enabled: !!numberCfg.enabled, prefix: numberCfg.prefix, padDigits: numberCfg.padDigits },
@@ -4080,14 +4103,16 @@
       downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), names.csv);
       downloadBlob(new Blob([jsonText], { type: 'application/json;charset=utf-8' }), names.json);
       toast('전체 저장 완료 (DXF · CSV · 복원백업)');
-      openDriveBackupConfirm({
+      var drivePayload = {
         projectName: pdfBaseName(),
         files: [
           { name: names.dxf, mimeType: 'application/dxf', content: dxf, isBase64: false },
           { name: names.csv, mimeType: 'text/csv;charset=utf-8', content: csv, isBase64: false },
           { name: names.json, mimeType: 'application/json;charset=utf-8', content: jsonText, isBase64: false }
         ]
-      });
+      };
+      if (workerName) drivePayload.deviceName = workerName;   // v26: 작업자 있을 때만 (비우면 키 생략)
+      openDriveBackupConfirm(drivePayload);
     } catch (err) {
       console.error(err);
       showInfo('저장 실패', '전체 저장에 실패했어요: ' + (err && err.message ? err.message : err));
@@ -4297,10 +4322,11 @@
           hx += p(47, nf(pr.pxsize || 0.0025)) + p(98, 1) + p(10, nf(pr.seed ? pr.seed[0] : 0)) + p(20, nf(pr.seed ? pr.seed[1] : 0));
           blockDefs += hx;
         } else if (pr.t === 'solid') {
+          // v26: 대문 안쪽 까만 정사각형 — SOLID 4점은 둘레 순서 0-1-3-2 (Z자)로 넣어야 사각형으로 채워진다
           var sp = pr.pts;
           var order4 = sp.length >= 4 ? [sp[0], sp[1], sp[3], sp[2]] : sp;
           blockDefs += p(0, 'SOLID') + p(5, nh()) + p(330, brecH) +
-            p(100, 'AcDbEntity') + p(8, '0') + p(100, 'AcDbTrace');
+            p(100, 'AcDbEntity') + p(8, '0') + p(62, 7) + p(100, 'AcDbTrace');
           var codes = ['10', '11', '12', '13'];
           for (var si = 0; si < order4.length && si < 4; si++) {
             blockDefs += p(codes[si], nf(order4[si][0])) +
@@ -5737,6 +5763,7 @@
     wlSetSurveyDate.value = wlLastSurveyDate || wl.header.surveyDate || wlToday();
     wlSetArea.value = wl.header.area || '';
     wlSetDistrict.value = wl.header.district || '';
+    if (wlSetWorker) wlSetWorker.value = workerName;   // v26: 작업자
     if (wlSetAddrRadius) wlSetAddrRadius.value = String(wlAddrRadiusMm());   // v23
     if (wlSetDriveUrl) wlSetDriveUrl.value = getDriveBackupUrl();   // v25
     clearPointers();
@@ -5752,6 +5779,7 @@
     wlLastSurveyDate = sd;
     wl.header.area = wlSetArea.value.trim();
     wl.header.district = wlSetDistrict.value.trim();
+    if (wlSetWorker) setWorkerName(wlSetWorker.value);   // v26: 작업자 영구 저장 (조사자 HT와 별도)
     if (wlSetAddrRadius) {
       var rv = parseFloat(String(wlSetAddrRadius.value).replace(',', '.'));
       wl.header.addrRadiusMm = (isFinite(rv) && rv >= 0) ? rv : WL_ADDR_RADIUS_MM_DEFAULT;
@@ -7006,6 +7034,8 @@
     buildBackupData: buildBackupData,
     exportFileNames: exportFileNames,
     getDriveBackupUrl: getDriveBackupUrl,
+    getWorkerName: getWorkerName,
+    setWorkerName: setWorkerName,
     getPendingDrivePayload: function () { return pendingDrivePayload ? JSON.parse(JSON.stringify(pendingDrivePayload)) : null; },
     getPhotoHouseState: function () {
       return {

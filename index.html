@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=25">
+<link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body>
 <div id="app">
@@ -215,7 +215,7 @@
     </div>
   </div>
 
-  <!-- ■ 작업일보 고정 설정 모달 (v25: 드라이브 백업 주소 + 백업 파일 복원) -->
+  <!-- ■ 작업일보 고정 설정 모달 (v25: 드라이브 백업 주소 + 백업 파일 복원 · v26: 작업자) -->
   <div id="wlSettingsModal" class="modal" hidden>
     <div class="modal-card wl-modal-card">
       <h3>사업 고정 설정</h3>
@@ -224,10 +224,11 @@
         <label>조사일자<input type="text" id="wlSetSurveyDate" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"></label>
         <label>처리구역<input type="text" id="wlSetArea" autocomplete="off" spellcheck="false"></label>
         <label>처리분구<input type="text" id="wlSetDistrict" autocomplete="off" spellcheck="false"></label>
+        <label>작업자<input type="text" id="wlSetWorker" autocomplete="off" spellcheck="false" placeholder="예: zam, woo (비우면 미포함)"></label>
         <label>주소 검색 반경(mm)<input type="number" id="wlSetAddrRadius" inputmode="decimal" step="0.1" min="0" placeholder="2.5" autocomplete="off" spellcheck="false"></label>
         <label class="wl-set-wide">드라이브 백업 주소<input type="text" id="wlSetDriveUrl" class="wl-drive-url" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
       </div>
-      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).<br>드라이브 백업 주소: 저장 → 전체 저장 · 백업에서 [예]를 누르면 이 주소로 올립니다.</p>
+      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>작업자: 파일 이름 앞(타임스탬프 뒤)과 드라이브 백업 폴더에만 쓰입니다 (조사자 HT는 그대로).<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).<br>드라이브 백업 주소: 저장 → 전체 저장 · 백업에서 [예]를 누르면 이 주소로 올립니다.</p>
       <button type="button" id="wlRestoreBtn" class="wl-restore-btn">백업 파일 복원 (.json)</button>
       <input type="file" id="wlRestoreInput" accept=".json,application/json" hidden>
       <div class="modal-actions">
@@ -347,7 +348,7 @@
     </div>
   </div>
 
-  <!-- ■ 저장 선택 모달 (v25: 전체 저장 · 백업 / PDF 저장 / 취소) -->
+  <!-- ■ 저장 선택 모달 (v25: 전체 저장 · 백업 / PDF 저장 / 취소 · v26: PDF 저장 문구) -->
   <div id="saveModal" class="modal" hidden>
     <div class="modal-card">
       <h3>저장</h3>
@@ -357,8 +358,8 @@
           <span>DXF · CSV · 복원용 JSON 3종 한 번에 저장</span>
         </button>
         <button type="button" id="savePdfBtn" class="save-choice">
-          <strong>PDF 저장</strong>
-          <span>원본 도면은 그대로 두고 마킹을 얹어 저장</span>
+          <strong>PDF 저장 (보고 및 공유용 파일)</strong>
+          <span>원본 도면에 마킹을 합친 보기 전용 · 복원/재편집 불가</span>
         </button>
       </div>
       <div class="modal-actions">
@@ -448,8 +449,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=25"></script>
-<script src="vector.js?v=25"></script>
-<script src="app.js?v=25"></script>
+<script src="symbols.js?v=26"></script>
+<script src="vector.js?v=26"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>

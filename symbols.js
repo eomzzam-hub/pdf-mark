@@ -557,27 +557,20 @@
     var geo = DXF_GEO[id];
     var out = [];
     if (!geo) {
-      // 대문: unchanged legacy translation from ops (solid inner squares + polylines)
-      var ops = getOps(id, INK);
+      // v26: 대문 — 100 box unit → 0.01 pt. buildGate() 의 inner solid 사각형 2개는 fill: ink (#000000) 라
+      //      SHADOW (#000000) 와 문자열이 같아 예전 필터(fill === SHADOW 면 continue)에 통째로 걸려
+      //      빠졌다. GATE 좌표에서 직접 prims 를 만들고 inner 사각형 2개는 SOLID (AcDbTrace, ACI 7) 로 내보낸다.
+      //      (DXF_GEO 를 쓰는 다른 8종 심볼은 이 가지에 오지 않으므로 그림자에 영향 없음)
+      var g = GATE;
       var Sc = 0.01; // 100 symbol units = 1.0 pt
-      function Pg(lx, ly) { return [(lx - 50) * Sc, -(ly - 50) * Sc]; }
-      for (var i = 0; i < ops.length; i++) {
-        var op = ops[i];
-        if (op.fill === SHADOW) continue;
-        if (op.op === 'circle') {
-          var c = Pg(op.cx, op.cy);
-          out.push({ t: 'circle', cx: c[0], cy: c[1], r: op.r * Sc });
-        } else if (op.op === 'line') {
-          var a = Pg(op.pts[0][0], op.pts[0][1]), b = Pg(op.pts[1][0], op.pts[1][1]);
-          out.push({ t: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
-        } else if (op.stroke) {
-          var pts = op.pts.map(function (p) { var q = Pg(p[0], p[1]); return [q[0], q[1]]; });
-          out.push({ t: 'poly', pts: pts, closed: !!op.close });
-        } else if (op.fill === INK) {
-          var sp = op.pts.map(function (p) { var q = Pg(p[0], p[1]); return [q[0], q[1]]; });
-          out.push({ t: 'solid', pts: sp });
-        }
-      }
+      var Pg = function (lx, ly) { return [(lx - 50) * Sc, -(ly - 50) * Sc]; };
+      var mapPts = function (arr) { return arr.map(function (p) { return Pg(p[0], p[1]); }); };
+      var a = Pg(g.outerX1L, 50), b = Pg(g.outerX0R, 50);
+      out.push({ t: 'line', x1: a[0], y1: a[1], x2: b[0], y2: b[1] });
+      out.push({ t: 'poly', closed: true, pts: mapPts([[g.outerX0L, g.oy0], [g.outerX1L, g.oy0], [g.outerX1L, g.oy1], [g.outerX0L, g.oy1]]) });
+      out.push({ t: 'poly', closed: true, pts: mapPts([[g.outerX0R, g.oy0], [g.outerX1R, g.oy0], [g.outerX1R, g.oy1], [g.outerX0R, g.oy1]]) });
+      out.push({ t: 'solid', pts: mapPts([[g.innerX0L, g.innerY0], [g.innerX1L, g.innerY0], [g.innerX1L, g.innerY1], [g.innerX0L, g.innerY1]]) });
+      out.push({ t: 'solid', pts: mapPts([[g.innerX0R, g.innerY0], [g.innerX1R, g.innerY0], [g.innerX1R, g.innerY1], [g.innerX0R, g.innerY1]]) });
       return out;
     }
     var o = geo.org;
