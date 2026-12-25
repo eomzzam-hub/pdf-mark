@@ -248,13 +248,14 @@
     { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     aci: 7, build: buildK,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
     { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   aci: 7, build: buildW,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
     { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   aci: 7, build: buildSqX,   bound: SQX_BOUND,   org: [SQX.ox, SQX.oy] },
-    { id: 'cx',    num: 4, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'jipsu', num: 5, name: '집수받이', layer: '_HT_집수받이', block: '_BS_집수받이', aci: 7, build: buildJipsu, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'slash', num: 6, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'valve', num: 7, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
-    { id: 'gate',  num: 8, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
-    { id: 'hatch', num: 9, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
+    { id: 'cx',    num: 7, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'jipsu', num: 8, name: '집수받이', layer: '_HT_집수받이', block: '_BS_집수받이', aci: 7, build: buildJipsu, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'slash', num: 9, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'valve', num: 4, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
+    { id: 'gate',  num: 5, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
+    { id: 'hatch', num: 6, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
   ];
+  // v23: 트레이 번호 재배치 — 1 주방 2 수세식 3 정화조 4 마당수도 5 대문 6 수거식 7 오수받이 8 집수받이 9 우수받이
 
   var MIN_PDF_STROKE = 0.025;
 

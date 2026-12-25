@@ -236,6 +236,7 @@
   var wlSetSurveyDate = $('#wlSetSurveyDate');
   var wlSetArea = $('#wlSetArea');
   var wlSetDistrict = $('#wlSetDistrict');
+  var wlSetAddrRadius = $('#wlSetAddrRadius');   // v23: 주소 검색 반경(mm)
   var wlSetCancel = $('#wlSetCancel');
   var wlSetOk = $('#wlSetOk');
   var pinLock = $('#pinLock');
@@ -525,9 +526,7 @@
     if (!page || !pW || !pH) { sheetScanDone = true; return; }
     var p1;
     try { p1 = page.getOperatorList(); } catch (e) { sheetScanDone = true; return; }
-    var p2;
-    try { p2 = page.getTextContent ? page.getTextContent({ disableNormalization: true }) : Promise.resolve({ items: [] }); } catch (e) { p2 = Promise.resolve({ items: [] }); }
-    p2 = p2 && p2.then ? p2.catch(function () { return { items: [] }; }) : Promise.resolve({ items: [] });
+    var p2 = getPageTextContent(page, n);   // v23: 페이지별 텍스트 캐시 공유 (도로명 주소 추출에도 재사용)
     Promise.all([p1, p2]).then(function (res) {
       if (token !== sheetScanToken || pageNum !== n) return;
       try { sheetBoxes = detectSheetBoxesGeneric(res[0], res[1], pW, pH); } catch (e) { sheetBoxes = []; }
@@ -537,6 +536,114 @@
       sheetBoxes = [];
       sheetScanDone = true;
     });
+  }
+  // ── v23: PDF 텍스트에서 도로명 주소 추출 (페이지별 1회 캐시) ──────────────
+  //  · 넘버링을 찍은 자리에서 반경(기본 2.5mm≈7.09pt) 안의 가장 가까운 도로명 주소를 찾는다.
+  //  · page.getTextContent() 결과를 viewport 행렬로 페이지 좌표(왼쪽 위 원점, y 아래로)로 변환해
+  //    annotations / sheetLabelAt 과 같은 좌표계에서 거리(텍스트 상자까지의 최단 거리)를 잰다.
+  var WL_ADDR_RADIUS_MM_DEFAULT = 2.5;
+  var MM_TO_PT = 72 / 25.4;
+  var pageTextCache = {};      // n -> { page, promise }
+  var addrIndexByPage = {};    // n -> { page, status:'pending'|'ready'|'error', addresses:[], waiters:[] }
+  function getPageTextContent(page, n) {
+    var c = pageTextCache[n];
+    if (c && c.page === page) return c.promise;
+    var p;
+    try { p = page.getTextContent ? page.getTextContent({ disableNormalization: true }) : Promise.resolve({ items: [] }); }
+    catch (e) { p = Promise.resolve({ items: [] }); }
+    p = (p && p.then) ? p.catch(function () { return { items: [] }; }) : Promise.resolve({ items: [] });
+    pageTextCache[n] = { page: page, promise: p };
+    return p;
+  }
+  function resetAddrTextCaches() { pageTextCache = {}; addrIndexByPage = {}; }
+  function extractRoadAddresses(tc, page, n) {
+    var items = (tc && tc.items) || [];
+    var vp = page.getViewport({ scale: 1 });
+    var m = vp.transform || [1, 0, 0, -1, 0, vp.height];
+    var vsx = Math.hypot(m[0], m[1]) || 1, vsy = Math.hypot(m[2], m[3]) || 1;
+    var raw = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (!it || typeof it.str !== 'string') continue;
+      var str = it.str.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u00a0/g, ' ');   // 하이픈·NBSP 정규화
+      if (!str || !str.trim()) continue;
+      var tr = it.transform || [1, 0, 0, 1, 0, 0];
+      var bx = m[0] * tr[4] + m[2] * tr[5] + m[4];
+      var by = m[1] * tr[4] + m[3] * tr[5] + m[5];
+      var th = Math.abs(tr[3]) * vsy || Math.abs(it.height || 0) || 0;
+      if (!th) th = Math.abs(tr[0]) * vsx || 8;
+      var tw = Math.abs(it.width || 0) * vsx;
+      if (!tw) tw = str.length * th * 0.6;
+      raw.push({ str: str, x0: bx, x1: bx + tw, baseY: by, y0: by - th * 0.85, y1: by + th * 0.25, h: th });
+    }
+    raw.sort(function (a, b) { return (a.baseY - b.baseY) || (a.x0 - b.x0); });
+    var groups = [];
+    for (var r = 0; r < raw.length; r++) {
+      var it2 = raw[r];
+      var g = null;
+      for (var gi = 0; gi < groups.length; gi++) {
+        var gg = groups[gi];
+        if (Math.abs(gg.baseY - it2.baseY) <= Math.max(1.0, Math.min(gg.h, it2.h) * 0.45)) { g = gg; break; }
+      }
+      if (!g) { g = { baseY: it2.baseY, h: it2.h, items: [] }; groups.push(g); }
+      g.items.push(it2);
+    }
+    var addresses = [];
+    var re = /([가-힣A-Za-z0-9]+(?:대로|로|길))\s*(\d+(?:-\d+)?)/g;
+    for (var g2 = 0; g2 < groups.length; g2++) {
+      var grp = groups[g2];
+      grp.items.sort(function (a, b) { return a.x0 - b.x0; });
+      var segs = [], cur = null;
+      for (var q = 0; q < grp.items.length; q++) {
+        var qit = grp.items[q];
+        var tol = Math.max(4, Math.min(cur ? cur.h : qit.h, qit.h) * 1.8);
+        var gap = cur ? (qit.x0 - cur.x1) : 0;
+        if (cur && gap <= tol && gap >= -Math.max(cur.h, qit.h) * 1.5) {
+          if (gap > 0.15 && cur.text.length && !/\s$/.test(cur.text) && !/^\s/.test(qit.str)) cur.text += ' ';
+          var st0 = cur.text.length;
+          cur.text += qit.str;
+          cur.spans.push({ start: st0, end: cur.text.length, item: qit });
+          cur.x0 = Math.min(cur.x0, qit.x0); cur.x1 = Math.max(cur.x1, qit.x1);
+          cur.y0 = Math.min(cur.y0, qit.y0); cur.y1 = Math.max(cur.y1, qit.y1);
+        } else {
+          cur = { text: qit.str, spans: [{ start: 0, end: qit.str.length, item: qit }],
+            x0: qit.x0, x1: qit.x1, y0: qit.y0, y1: qit.y1, h: qit.h };
+          segs.push(cur);
+        }
+      }
+      for (var s2 = 0; s2 < segs.length; s2++) {
+        var sg = segs[s2];
+        re.lastIndex = 0;
+        var mm;
+        while ((mm = re.exec(sg.text))) {
+          var ms = mm.index, me = mm.index + mm[0].length;
+          var bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+          for (var sp = 0; sp < sg.spans.length; sp++) {
+            var span = sg.spans[sp];
+            if (span.end <= ms || span.start >= me) continue;
+            bx0 = Math.min(bx0, span.item.x0); bx1 = Math.max(bx1, span.item.x1);
+            by0 = Math.min(by0, span.item.y0); by1 = Math.max(by1, span.item.y1);
+          }
+          if (!isFinite(bx0)) { bx0 = sg.x0; by0 = sg.y0; bx1 = sg.x1; by1 = sg.y1; }
+          addresses.push({ text: mm[1] + ' ' + mm[2], raw: mm[0], x0: bx0, y0: by0, x1: bx1, y1: by1, page: n });
+        }
+      }
+    }
+    return addresses;
+  }
+  function startAddressScan(page, n) {
+    var cached = addrIndexByPage[n];
+    if (cached && cached.page === page && cached.status !== 'error') return cached;
+    var entry = { page: page, status: 'pending', addresses: [], waiters: [] };
+    addrIndexByPage[n] = entry;
+    getPageTextContent(page, n).then(function (tc) {
+      if (addrIndexByPage[n] !== entry) return;
+      try { entry.addresses = extractRoadAddresses(tc, page, n); } catch (e) { entry.addresses = []; }
+      entry.status = 'ready';
+      var ws = entry.waiters.slice(); entry.waiters = [];
+      for (var i = 0; i < ws.length; i++) { try { ws[i](); } catch (e) {} }
+    }, function () { if (addrIndexByPage[n] === entry) entry.status = 'error'; });
+    return entry;
   }
   function detectSheetBoxesGeneric(ol, tc, pageW, pageH) {
     var out = [];
@@ -1352,6 +1459,7 @@
     baseCache = {}; mipCache = {}; baseLayer = null; sharpFrame = null;
     cancelDetailRender(); baseTaskToken++;
     resetVector();
+    resetAddrTextCaches();   // v23: 도로명 주소 텍스트 캐시도 새 PDF용으로 비운다
     if (baseTask) { try { baseTask.cancel(); } catch (e) {} baseTask = null; }
 
     return pdfjsLib.getDocument({ data: bytes.slice(0) }).promise.then(function (doc) {
@@ -1387,6 +1495,7 @@
       var vp = p.getViewport({ scale: 1 });
       pageW = vp.width; pageH = vp.height;
       startSheetBoxScan(p, n, pageW, pageH);
+      startAddressScan(p, n);   // v23: 도로명 주소 자동 입력용 텍스트 인덱스
       var prevScale = view.scale, prevTx = view.tx, prevTy = view.ty;
       if (!fitted) fitView();
       else {
@@ -1536,8 +1645,8 @@
     updateUndoBtn();
   }
 
-  // ── 심볼 선택 트레이 (v22: 7칸 확대 + 받이 3종 펼침 팝업) ─────────────
-  //  왼쪽→오른쪽: 주방(1) · 수세식(2) · 정화조(3) · 마당수도(7) · 대문(8) · 수거식(9) · 받이(4/5/6)
+  // ── 심볼 선택 트레이 (v22: 7칸 확대 + 받이 3종 펼침 팝업 / v23: 번호 1~9 재배치·아래 이름 제거) ──
+  //  왼쪽→오른쪽: 주방(1) · 수세식(2) · 정화조(3) · 마당수도(4) · 대문(5) · 수거식(6) · 받이(7/8/9)
   var TRAY_ORDER = [0, 1, 2, 6, 7, 8, 3];
   var TRAY_GROUP_SLOT = 6;              // 7번째 칸 = 받이 그룹
   var BASIN_INDEXES = [3, 4, 5];        // Symbols.SYMBOLS: 3 오수받이(cx) · 4 집수받이(jipsu) · 5 우수받이(slash)
@@ -1545,8 +1654,8 @@
     return BASIN_INDEXES.indexOf(currentSymbol) >= 0 ? currentSymbol : 3;
   }
   function trayItemHtml(sym, isGroup) {
+    // v23: 메인 7칸 트레이에서는 아래 한글 이름을 빼고 왼쪽 위 번호만 남긴다 (아이콘을 더 크게)
     return '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44, { tray: true }) +
-      '<span class="tlabel">' + sym.name + '</span>' +
       (isGroup ? '<span class="tray-more" aria-hidden="true">▲</span>' : '');
   }
   function updateTrayGroupSlot() {
@@ -1588,7 +1697,9 @@
       b.className = 'tray-pop-btn' + (idx === currentSymbol ? ' on' : '');
       b.dataset.idx = String(idx);
       b.setAttribute('aria-label', sym.name);
-      b.innerHTML = Symbols.svgFor(sym.id, 44, { tray: true }) + '<span class="tray-pop-label">' + sym.name + '</span>';
+      // v23: 받이 팝업은 왼쪽 위 번호(7/8/9) + 한글 이름을 함께 보여 3종을 바로 구분한다
+      b.innerHTML = '<span class="tnum">' + sym.num + '</span>' + Symbols.svgFor(sym.id, 44, { tray: true }) +
+        '<span class="tray-pop-label">' + sym.name + '</span>';
       b.addEventListener('click', function (e) {
         e.preventDefault(); e.stopPropagation();
         selectSymbol(idx);
@@ -1957,8 +2068,61 @@
     annotations.push(ann);
     numbering.lastPlaced = text;
     updateNumberBadge();
+    if (autoFillOn()) findAndApplyRoadAddress(ann, p);   // v23 #2: 반경 안 가장 가까운 도로명 주소 자동 입력
     commit();
     vibrate(12);
+  }
+
+  // ── v23 #2: 넘버링 자리에서 가까운 도로명 주소 자동 입력 ─────────────────
+  //  · 자동 모드에서만, 반경(wl.header.addrRadiusMm, 기본 2.5mm) 안의 가장 가까운 주소 하나를 고른다.
+  //  · 반경 안에 없으면 비워 둔다 (멀리 있는 이웃 주소를 가져오지 않는다).
+  //  · 작업일보 col.roadAddr 이 이미 비어 있지 않으면(수동 입력 포함) 절대 덮어쓰지 않는다.
+  function roadAddrAtPoint(p) {
+    var idx = addrIndexByPage[pageNum];
+    if (!idx || idx.status !== 'ready') return null;
+    var limit = wlAddrRadiusPt();
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < idx.addresses.length; i++) {
+      var a = idx.addresses[i];
+      if (a.page !== pageNum) continue;
+      var dx = p.x < a.x0 ? (a.x0 - p.x) : (p.x > a.x1 ? (p.x - a.x1) : 0);
+      var dy = p.y < a.y0 ? (a.y0 - p.y) : (p.y > a.y1 ? (p.y - a.y1) : 0);
+      var d = Math.hypot(dx, dy);
+      if (d <= limit + 1e-9 && d < bestD) { bestD = d; best = a; }
+    }
+    if (!best) return null;
+    return { text: best.text, dist: bestD, x0: best.x0, y0: best.y0, x1: best.x1, y1: best.y1 };
+  }
+  function wlApplyRoadAddrFromAnn(ann) {
+    if (!ann || !ann.roadAddr || !wl || !wl.cols) return false;
+    var text = ann.text;
+    var changed = false;
+    wl.cols.forEach(function (c, ci) {
+      var serial = String(c.serial || '').trim();
+      var match = serial ? (serial === text) : (wlAutoSerial(ci) === text);
+      if (!match) return;
+      if (String(c.roadAddr || '').trim() !== '') return;   // 이미 적힌 주소는 덮어쓰지 않는다
+      c.roadAddr = ann.roadAddr;
+      changed = true;
+      if (worklogOpen) wlUpdateCell(ci, 'roadAddr');
+    });
+    if (changed) saveWorklog();
+    return changed;
+  }
+  function findAndApplyRoadAddress(ann, p) {
+    if (!autoFillOn()) return;
+    var apply = function () {
+      if (annotations.indexOf(ann) < 0) return;
+      var hit = roadAddrAtPoint(p);
+      if (!hit) return;
+      ann.roadAddr = hit.text;
+      ann.addrDist = Math.round(hit.dist * 100) / 100;
+      wlApplyRoadAddrFromAnn(ann);
+      autosave();
+    };
+    var idx = addrIndexByPage[pageNum];
+    if (idx && idx.status === 'ready') { apply(); return; }
+    if (idx && idx.status === 'pending') idx.waiters.push(apply);
   }
 
   // ── 모달 공통 (v6.3) ───────────────────────────────────────────────────
@@ -4078,8 +4242,15 @@
     return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
   }
   function wlDefaultHeader() {
-    return { inspector: 'HT', area: '', district: '', mapNo: '', roadAddr: '', surveyDate: wlToday() };
+    return { inspector: 'HT', area: '', district: '', mapNo: '', roadAddr: '', surveyDate: wlToday(),
+      addrRadiusMm: WL_ADDR_RADIUS_MM_DEFAULT };   // v23: 주소 검색 반경(mm), 기본 2.5
   }
+  function wlAddrRadiusMm() {
+    var v = (wl && wl.header) ? parseFloat(wl.header.addrRadiusMm) : NaN;
+    if (!isFinite(v) || v < 0) return WL_ADDR_RADIUS_MM_DEFAULT;
+    return v;
+  }
+  function wlAddrRadiusPt() { return wlAddrRadiusMm() * MM_TO_PT; }
   function wlNewCol() {
     return {
       serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '',
@@ -4127,6 +4298,9 @@
           ['inspector', 'area', 'district', 'mapNo', 'roadAddr', 'surveyDate'].forEach(function (k) {
             if (typeof data.header[k] === 'string') header[k] = data.header[k];
           });
+          if (data.header.addrRadiusMm != null && isFinite(parseFloat(data.header.addrRadiusMm)) && parseFloat(data.header.addrRadiusMm) >= 0) {
+            header.addrRadiusMm = parseFloat(data.header.addrRadiusMm);
+          }
         }
         if (data && typeof data.lastSurveyDate === 'string' && data.lastSurveyDate) loadedLastDate = data.lastSurveyDate;
         if (data && Array.isArray(data.customRows)) {
@@ -4950,16 +5124,61 @@
       }, function () { wlApplyValue(ci, 'residence', ''); });
 
     } else if (row.type === 'special' && row.kind === 'septic') {
+      // v23 #1: 맨 위에 [1개][2개][입력] 빠른 버튼 줄 — 아래 기존 1.단독/2.공동/3.공용/4.직투입 선택지는 그대로
+      //  · 1개/2개는 개수만 바꾸고 이미 고른 종류(단독/공동…)는 유지한다.
       var numKey = 'septicCount';
       var numUnit = '개';
       var optKey = 'septic';
-      var rowEl2 = document.createElement('div'); rowEl2.className = 'wl-field-row';
+      var curCount = String(col[numKey] == null ? '' : col[numKey]).trim();
+      var selCount = (curCount === '1' || curCount === '2') ? curCount : '';
+      var countCustom = curCount !== '' && selCount === '';
+      var qtyBtns = document.createElement('div');
+      qtyBtns.className = 'wl-qty-btns cols-3 wl-septic-qty-btns';
+      var qtyField = document.createElement('div');
+      qtyField.className = 'wl-qty-field wl-septic-field';
+      qtyField.hidden = !countCustom;
       var numIn = document.createElement('input');
-      numIn.type = 'text'; numIn.inputMode = 'decimal'; numIn.placeholder = '( )' + numUnit;
-      numIn.value = col[numKey] || '';
-      var lblU = document.createElement('span'); lblU.textContent = numUnit;
-      rowEl2.appendChild(numIn); rowEl2.appendChild(lblU);
-      wlModalBody.appendChild(rowEl2);
+      numIn.type = 'text'; numIn.className = 'wl-septic-input'; numIn.inputMode = 'numeric';
+      numIn.pattern = '[0-9]*'; numIn.autocomplete = 'off'; numIn.spellcheck = false;
+      numIn.placeholder = '개수 (예: 3)';
+      numIn.value = countCustom ? curCount : '';
+      var lblU = document.createElement('span');
+      lblU.className = 'wl-qty-unit'; lblU.textContent = numUnit;
+      qtyField.appendChild(numIn); qtyField.appendChild(lblU);
+      var countInputBtn = null;
+      function syncSepticQty() {
+        Array.prototype.forEach.call(qtyBtns.children, function (b) {
+          if (b === countInputBtn) b.classList.toggle('on', countCustom);
+          else b.classList.toggle('on', !countCustom && b.dataset.count === selCount);
+        });
+      }
+      ['1', '2'].forEach(function (nq) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'wl-qty-btn'; b.dataset.count = nq; b.textContent = nq + numUnit;
+        b.addEventListener('click', function () {
+          selCount = nq; countCustom = false; numIn.value = ''; qtyField.hidden = true;
+          syncSepticQty();
+        });
+        qtyBtns.appendChild(b);
+      });
+      countInputBtn = document.createElement('button');
+      countInputBtn.type = 'button'; countInputBtn.className = 'wl-qty-btn';
+      countInputBtn.dataset.count = 'input'; countInputBtn.textContent = '입력';
+      countInputBtn.addEventListener('click', function () {
+        countCustom = true; qtyField.hidden = false;
+        if (numIn.value === '' && selCount) numIn.value = selCount;
+        syncSepticQty();
+        try { numIn.focus(); } catch (e) {}
+      });
+      qtyBtns.appendChild(countInputBtn);
+      numIn.addEventListener('input', function () {
+        var dq = String(numIn.value).replace(/[^0-9]/g, '');
+        if (numIn.value !== dq) numIn.value = dq;
+        selCount = ''; countCustom = true; syncSepticQty();
+      });
+      wlModalBody.appendChild(qtyBtns);
+      wlModalBody.appendChild(qtyField);
+      syncSepticQty();
       var selOpt = wlStripNum(col[optKey] || '');
       var grid3 = document.createElement('div'); grid3.className = 'wl-opt-grid';
       row.options.forEach(function (opt) {
@@ -4972,7 +5191,9 @@
       });
       wlModalBody.appendChild(grid3);
       showOk(function () {
-        var nv = String(numIn.value).replace(/[^0-9.]/g, '');
+        var nv;
+        if (countCustom || String(numIn.value).trim() !== '') nv = String(numIn.value).replace(/[^0-9]/g, '');
+        else nv = selCount;
         var patch = {}; patch[numKey] = nv; patch[optKey] = selOpt;
         wlCommitSpecial(ci, key, patch);
       }, function () {
@@ -5158,6 +5379,7 @@
     wlSetSurveyDate.value = wlLastSurveyDate || wl.header.surveyDate || wlToday();
     wlSetArea.value = wl.header.area || '';
     wlSetDistrict.value = wl.header.district || '';
+    if (wlSetAddrRadius) wlSetAddrRadius.value = String(wlAddrRadiusMm());   // v23
     clearPointers();
     markModalOpen(wlSettingsModal);
   }
@@ -5171,6 +5393,10 @@
     wlLastSurveyDate = sd;
     wl.header.area = wlSetArea.value.trim();
     wl.header.district = wlSetDistrict.value.trim();
+    if (wlSetAddrRadius) {
+      var rv = parseFloat(String(wlSetAddrRadius.value).replace(',', '.'));
+      wl.header.addrRadiusMm = (isFinite(rv) && rv >= 0) ? rv : WL_ADDR_RADIUS_MM_DEFAULT;
+    }
     saveWorklog();
     markModalClosed(wlSettingsModal);
     renderWorklog();
@@ -5244,9 +5470,11 @@
   function wlLinkNumbering() {
     if (!wl) loadWorklog();
     var labels = {};
+    var addrs = {};
     for (var i = 0; i < annotations.length; i++) {
       var a = annotations[i];
       if (a.type === 'number' && a.text && a.sheetLabel) labels[a.text] = a.sheetLabel;
+      if (a.type === 'number' && a.text && a.roadAddr) addrs[a.text] = a.roadAddr;   // v23: 자동 입력 도로명 주소
     }
     var exists = {};
     wl.cols.forEach(function (c) { if (c.serial) exists[c.serial] = true; });
@@ -5257,6 +5485,9 @@
     var changed = false;
     wl.cols.forEach(function (c) {
       if (c.serial && labels[c.serial] && !c.mapNo) { c.mapNo = labels[c.serial]; changed = true; }
+      if (autoFillOn() && c.serial && addrs[c.serial] && String(c.roadAddr || '').trim() === '') {
+        c.roadAddr = addrs[c.serial]; changed = true;
+      }
     });
     unlinked.forEach(function (txt) {
       // 1) 자동 일련번호 자리(빈 serial, 자리값이 같은 열) → 2) 완전 빈 열 → 3) 새 열
@@ -5269,6 +5500,7 @@
       wl.cols[ci].serial = txt;
       exists[txt] = true;
       if (labels[txt] && !wl.cols[ci].mapNo) wl.cols[ci].mapNo = labels[txt];
+      if (autoFillOn() && addrs[txt] && String(wl.cols[ci].roadAddr || '').trim() === '') wl.cols[ci].roadAddr = addrs[txt];
       changed = true;
     });
     var target = -1;
@@ -5401,6 +5633,7 @@
       draw();
     }
     updateFindBtn();   // v21: 작업일보가 열리면 [찾기] 숨김, 닫히면 다시 표시
+    ensureBackGuard();   // v23: 작업일보 열기·닫기 어느 경로든 뒤로가기 보호 항목 유지
   }
   // v21 #1A: 작업일보 세대(일련번호) 열 머리글 꾹 → 작업일보 닫고 도면의 그 번호로 이동
   function wlHeaderJump(ci) {
@@ -6056,6 +6289,19 @@
     ensureBackGuard();
   }
   window.addEventListener('popstate', handleBackPopState);
+  // v23 #4: 안드로이드 Chrome History Intervention 은 사용자 제스처 없는 pushState 를 건너뛸 수 있다.
+  //  → 실제 사용자 제스처(pointerdown·click, 캡처·passive) 안에서도 보호 항목을 다시 깐다.
+  //    이미 보호 상태면 isBackGuardState() 에서 바로 끝나므로 history 항목이 쌓이지 않는다 (한 겹 유지).
+  var backGestureAt = 0;
+  function backGestureGuard() {
+    if (isBackGuardState()) return;
+    var now = performance.now();
+    if (now - backGestureAt < 120) return;
+    backGestureAt = now;
+    ensureBackGuard();
+  }
+  document.addEventListener('pointerdown', backGestureGuard, { capture: true, passive: true });
+  document.addEventListener('click', backGestureGuard, { capture: true, passive: true });
   if (backExitBtn) backExitBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalExit(); });
   if (backCancelBtn) backCancelBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalCancel(); });
   if (backWorklogBtn) backWorklogBtn.addEventListener('click', function () { if (!modalClickAllowed(backConfirmModal)) return; backModalGoWorklog(); });
@@ -6279,9 +6525,10 @@
         var idx = parseInt(el.dataset.idx, 10);
         var sym = Symbols.SYMBOLS[idx];
         var r = el.getBoundingClientRect();
-        var lbl = el.querySelector('.tlabel');
+        var tn = el.querySelector('.tnum');
         return { slot: i, idx: idx, id: sym.id, name: sym.name, num: sym.num,
-          label: lbl ? lbl.textContent : '', aria: el.getAttribute('aria-label'),
+          tnum: tn ? tn.textContent : '', label: '', hasLabel: false,
+          aria: el.getAttribute('aria-label'),
           hasMore: !!el.querySelector('.tray-more'), on: el.classList.contains('on'),
           left: r.left, top: r.top, w: r.width, h: r.height };
       }) : [];
@@ -6297,7 +6544,9 @@
         popupButtons: trayPopupItems ? Array.prototype.map.call(trayPopupItems.children, function (b) {
           var idx = parseInt(b.dataset.idx, 10);
           var r = b.getBoundingClientRect();
-          return { idx: idx, id: Symbols.SYMBOLS[idx].id, name: Symbols.SYMBOLS[idx].name,
+          var ptn = b.querySelector('.tnum');
+          return { idx: idx, id: Symbols.SYMBOLS[idx].id, name: Symbols.SYMBOLS[idx].name, num: Symbols.SYMBOLS[idx].num,
+            tnum: ptn ? ptn.textContent : '',
             label: b.querySelector('.tray-pop-label') ? b.querySelector('.tray-pop-label').textContent : b.textContent.trim(),
             on: b.classList.contains('on'), left: r.left, top: r.top, w: r.width, h: r.height };
         }) : [],
@@ -6323,6 +6572,28 @@
         modalRect: r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null,
         buttons: [textCancel, textOk].map(function (b) { return b ? b.textContent.trim() : null; })
       };
+    },
+    getAddrIndex: function () {
+      var e = addrIndexByPage[pageNum];
+      return { status: e ? e.status : 'none', radiusMm: wlAddrRadiusMm(), radiusPt: wlAddrRadiusPt(),
+        addresses: e ? JSON.parse(JSON.stringify(e.addresses.map(function (a) {
+          return { text: a.text, raw: a.raw, x0: a.x0, y0: a.y0, x1: a.x1, y1: a.y1, page: a.page };
+        }))) : [] };
+    },
+    findRoadAddressAt: function (x, y) { var h = roadAddrAtPoint({ x: x, y: y }); return h ? JSON.parse(JSON.stringify(h)) : null; },
+    getWlModalState: function () {
+      var qbtns = wlModal ? Array.prototype.map.call(wlModal.querySelectorAll('.wl-septic-qty-btns .wl-qty-btn'), function (b) {
+        return { text: b.textContent.trim(), count: b.dataset.count || '', on: b.classList.contains('on') };
+      }) : [];
+      var opts = wlModal ? Array.prototype.map.call(wlModal.querySelectorAll('.wl-opt-grid .wl-opt'), function (b) {
+        return { text: b.textContent.trim(), on: b.classList.contains('on') };
+      }) : [];
+      var field = wlModal ? wlModal.querySelector('.wl-septic-field') : null;
+      var inp = wlModal ? wlModal.querySelector('.wl-septic-input') : null;
+      return { open: wlModal ? !wlModal.hidden : false, title: wlModalTitle ? wlModalTitle.textContent : '',
+        septicButtons: qbtns, optionButtons: opts, fieldHidden: field ? field.hidden : null,
+        inputValue: inp ? inp.value : '', activeIsInput: !!(inp && document.activeElement === inp),
+        buttons: [wlModalClear, wlModalCancel, wlModalOk].map(function (b) { return b ? b.textContent.trim() : null; }) };
     },
     getWlDelColState: function () {
       return {

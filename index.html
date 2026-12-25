@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=22">
+<link rel="stylesheet" href="styles.css?v=23">
 </head>
 <body>
 <div id="app">
@@ -225,8 +225,9 @@
         <label>조사일자<input type="text" id="wlSetSurveyDate" autocomplete="off" spellcheck="false" placeholder="YYYY-MM-DD"></label>
         <label>처리구역<input type="text" id="wlSetArea" autocomplete="off" spellcheck="false"></label>
         <label>처리분구<input type="text" id="wlSetDistrict" autocomplete="off" spellcheck="false"></label>
+        <label>주소 검색 반경(mm)<input type="number" id="wlSetAddrRadius" inputmode="decimal" step="0.1" min="0" placeholder="2.5" autocomplete="off" spellcheck="false"></label>
       </div>
-      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)</p>
+      <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).</p>
       <div class="modal-actions">
         <button type="button" id="wlSetCancel" class="tbtn">취소</button>
         <button type="button" id="wlSetOk" class="tbtn primary">확인</button>
@@ -416,8 +417,8 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=22"></script>
-<script src="vector.js?v=22"></script>
-<script src="app.js?v=22"></script>
+<script src="symbols.js?v=23"></script>
+<script src="vector.js?v=23"></script>
+<script src="app.js?v=23"></script>
 </body>
 </html>
