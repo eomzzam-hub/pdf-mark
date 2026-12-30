@@ -99,7 +99,10 @@
       var y0 = Math.floor(py0 / cs), y1 = Math.floor(py1 / cs);
       if (x1 - x0 > 60) x1 = x0 + 60;
       if (y1 - y0 > 60) y1 = y0 + 60;
-      var ck = p.l + ':' + (p.c || 0);
+      // v30: 버킷 키 — 채움(F:레이어:색)은 fillStyle, 선(레이어:색[:굵기])은 strokeStyle.
+      //   const_width 가 있는 폴리라인은 키에 굵기를 넣어 버킷마다 lineWidth 를 max(기본, 굵기) 로 그린다.
+      var ck = p.k === 5 ? ('F:' + p.l + ':' + (p.c || 0))
+        : (p.l + ':' + (p.c || 0) + (p.w ? ':' + p.w : ''));
       for (var cx = x0; cx <= x1; cx++) {
         for (var cy = y0; cy <= y1; cy++) {
           var key = cx * 100003 + cy;
@@ -149,6 +152,16 @@
     } else if (p.k === 4) {
       path.moveTo(p.x - minx + 0.45, p.y - miny);
       path.arc(p.x - minx, p.y - miny, 0.45, 0, TWO_PI);
+    } else if (p.k === 5) {
+      // v30: HATCH SOLID · SOLID 채움 — 경계(들)을 닫힌 부분경로로 넣는다 (evenodd 채움)
+      var paths = p.paths;
+      for (var h = 0; h < paths.length; h++) {
+        var a = paths[h];
+        if (!a || a.length < 4) continue;
+        path.moveTo(a[0] - minx, a[1] - miny);
+        for (i = 2; i < a.length; i += 2) path.lineTo(a[i] - minx, a[i + 1] - miny);
+        path.closePath();
+      }
     }
   }
 
@@ -324,6 +337,8 @@
       parseMs: Math.round(t1 - t0), indexMs: Math.round(t2 - t1), totalMs: Math.round(performance.now() - t0),
       bbox: { minx: b.minx, miny: b.miny, maxx: b.maxx, maxy: b.maxy },
       pageW: idx.pageW, pageH: idx.pageH, cellSize: idx.cs,
+      fillPrims: model.prims.reduce(function (n, p) { return n + (p.k === 5 ? 1 : 0); }, 0),
+      widePolys: model.prims.reduce(function (n, p) { return n + (p.k === 1 && p.w > 0 ? 1 : 0); }, 0),
       cellCount: idx.cells.size, textCellCount: idx.textCells.size,
       sheetBoxes: state.sheetBoxes.map(function (bx) { return { label: bx.label, x0: bx.x0, y0: bx.y0, x1: bx.x1, y1: bx.y1 }; }),
       addressCount: state.addresses.length,
@@ -382,7 +397,7 @@
     var gy0 = Math.floor(ly0 / cs) - 1, gy1 = Math.floor(ly1 / cs) + 1;
 
     /* ---- 선·원 등 도형 ---- */
-    var drawnPrimCells = 0;
+    var drawnPrimCells = 0, drawnFills = 0;
     ctx.save();
     ctx.translate(0, pageH);
     ctx.scale(1, -1);
@@ -394,10 +409,23 @@
         var bucket = idx.cells.get(gx * 100003 + gy);
         if (!bucket) continue;
         drawnPrimCells++;
+        // v30: ① 채움(HATCH SOLID · SOLID) 먼저 — evenodd
         bucket.forEach(function (path, ck) {
-          var sep = ck.indexOf(':');
-          var li = +ck.slice(0, sep), aci = +ck.slice(sep + 1);
+          if (ck.charCodeAt(0) !== 70) return;   // 'F'
+          var sp = ck.indexOf(':', 2);
+          ctx.fillStyle = colorFor(+ck.slice(2, sp), +ck.slice(sp + 1));
+          ctx.fill(path, 'evenodd');
+          drawnFills++;
+        });
+        // ② 선 — const_width(굵은 획)는 max(기본선두께, 폭) 으로 그린다
+        bucket.forEach(function (path, ck) {
+          if (ck.charCodeAt(0) === 70) return;
+          var p1 = ck.indexOf(':');
+          var p2 = ck.indexOf(':', p1 + 1);
+          var li = +ck.slice(0, p1);
+          var aci = p2 < 0 ? +ck.slice(p1 + 1) : +ck.slice(p1 + 1, p2);
           ctx.strokeStyle = colorFor(li, aci);
+          ctx.lineWidth = p2 < 0 ? lw : Math.max(lw, +ck.slice(p2 + 1));
           ctx.stroke(path);
         });
       }
@@ -444,7 +472,7 @@
       }
     }
     ctx.restore();
-    return { prims: drawnPrimCells, texts: drawnTexts };
+    return { prims: drawnPrimCells, fills: drawnFills, texts: drawnTexts };
   }
 
   /* ============ GPS + 나침반 (PipeOne Manhole v2.2 이식) ============ */
@@ -593,7 +621,7 @@
       sel.innerHTML = '';
       Object.keys(GEO.CRS).forEach(function (code) {
         var o = document.createElement('option');
-        o.value = code; o.textContent = code + ' ' + GEO.CRS[code].name;
+        o.value = code; o.textContent = GEO.CRS[code].name;
         sel.appendChild(o);
       });
       sel.addEventListener('change', function () {

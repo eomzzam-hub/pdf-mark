@@ -13,8 +13,8 @@
     'EPSG:5186': { name: '중부원점 2010 (GRS80)', ell: GRS80, lon0: 127.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 600000 },
     'EPSG:5185': { name: '서부원점 2010 (GRS80)', ell: GRS80, lon0: 125.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 600000 },
     'EPSG:5187': { name: '동부원점 2010 (GRS80)', ell: GRS80, lon0: 129.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 600000 },
-    'EPSG:5174': { name: '중부원점 2010 (보정, GRS80) — Y원점 500km', ell: GRS80, lon0: 127.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 500000 },
-    'EPSG:2097': { name: '중부원점 (구 Tokyo/Bessel) — Y원점 500km', ell: BESSEL, lon0: 127.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 500000 }
+    'EPSG:5174': { name: '중부원점 2010 보정 (GRS80)', ell: GRS80, lon0: 127.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 500000 },
+    'EPSG:2097': { name: '중부원점 (구 Tokyo/Bessel)', ell: BESSEL, lon0: 127.0, lat0: 38.0, k0: 0.9996, x0: 200000, y0: 500000 }
   };
 
   function _M(phi, a, e2) {
@@ -70,7 +70,7 @@
     // Distinguish by longitudinal offset: X around 200k → central (127°). West belt has larger X for same lon.
     if (cx > 330000) return { code: 'EPSG:5185', note: 'X≈' + Math.round(cx) + ' → 서부원점(125°) 영역' };
     if (cx < 100000) return { code: 'EPSG:5187', note: 'X≈' + Math.round(cx) + ' → 동부원점(129°) 영역' };
-    if (cy >= 430000) return { code: 'EPSG:5186', note: 'X≈' + Math.round(cx) + ', Y≈' + Math.round(cy) + ' → 중부원점 2010 (Y원점 600km)' };
+    if (cy >= 430000) return { code: 'EPSG:5186', note: 'X≈' + Math.round(cx) + ', Y≈' + Math.round(cy) + ' → 중부원점 2010 (GRS80)' };
     // Y below 430k: either southern central-belt (5186) or FN 500km systems (5174/2097)
     return { code: 'EPSG:5186', note: 'X≈' + Math.round(cx) + ', Y≈' + Math.round(cy) + ' → 중부원점 추정 (다르면 설정에서 변경)' };
   }

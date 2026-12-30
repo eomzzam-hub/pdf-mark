@@ -86,14 +86,54 @@
     return { k: 0, l: l, c: c, x1: x1, y1: y1, x2: x2, y2: y2,
       minx: Math.min(x1, x2), miny: Math.min(y1, y2), maxx: Math.max(x1, x2), maxy: Math.max(y1, y2) };
   }
-  function mkPoly(l, c, pts, closed) {
+  function mkPoly(l, c, pts, closed, w) {
     var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
     for (var i = 0; i < pts.length; i += 2) {
       var x = pts[i], y = pts[i + 1];
       if (x < minx) minx = x; if (x > maxx) maxx = x;
       if (y < miny) miny = y; if (y > maxy) maxy = y;
     }
-    return { k: 1, l: l, c: c, pts: pts, closed: closed ? 1 : 0, minx: minx, miny: miny, maxx: maxx, maxy: maxy };
+    return { k: 1, l: l, c: c, pts: pts, closed: closed ? 1 : 0, w: w || 0, minx: minx, miny: miny, maxx: maxx, maxy: maxy };
+  }
+  /* v30: HATCH SOLID · SOLID(채움) — 닫힌 경계(들)을 evenodd 로 채운다. */
+  function mkFill(l, c, paths) {
+    var minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    for (var p = 0; p < paths.length; p++) {
+      var a = paths[p];
+      for (var i = 0; i < a.length; i += 2) {
+        var x = a[i], y = a[i + 1];
+        if (x < minx) minx = x; if (x > maxx) maxx = x;
+        if (y < miny) miny = y; if (y > maxy) maxy = y;
+      }
+    }
+    return { k: 5, l: l, c: c, paths: paths, minx: minx, miny: miny, maxx: maxx, maxy: maxy };
+  }
+  /* LWPOLYLINE/HATCH 경계의 bulge(원호) 구간을 점 배열로 펼친다. b = tan(θ/4), θ>0 = 반시계.
+   * v30: 원호 중심은 현의 왼쪽 법선 방향(mid + (-dy,dx)/c * c/(2 tan(θ/2))) — 기존 emitPoly 는 부호가 반대여서 팽창한 원호가 잘못 그려졌다. */
+  function expandBulgedPts(xs, ys, bul, closed) {
+    var n = xs.length, out = [];
+    var segs = closed ? n : n - 1;
+    for (var s = 0; s < segs; s++) {
+      var i0 = s, i1 = (s + 1) % n;
+      var x0 = xs[i0], y0 = ys[i0], x1 = xs[i1], y1 = ys[i1], b = bul ? bul[i0] : 0;
+      if (s === 0) out.push(x0, y0);
+      if (!b) { out.push(x1, y1); continue; }
+      var dx = x1 - x0, dy = y1 - y0, c2 = Math.sqrt(dx * dx + dy * dy);
+      if (c2 < 1e-12) { out.push(x1, y1); continue; }
+      var theta = 4 * Math.atan(b);
+      var mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      var off = c2 / (2 * Math.tan(theta / 2));
+      var ccx = mx + (-dy / c2) * off, ccy = my + (dx / c2) * off;
+      var rr = c2 / (2 * Math.sin(Math.abs(theta) / 2));
+      var a0 = Math.atan2(y0 - ccy, x0 - ccx);
+      var steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(theta) / (Math.PI / 12))));
+      for (var q = 1; q < steps; q++) {
+        var aa = a0 + theta * q / steps;
+        out.push(ccx + rr * Math.cos(aa), ccy + rr * Math.sin(aa));
+      }
+      out.push(x1, y1);
+    }
+    return out;
   }
   function mkCircle(l, c, cx, cy, r) {
     return { k: 2, l: l, c: c, cx: cx, cy: cy, r: r, minx: cx - r, miny: cy - r, maxx: cx + r, maxy: cy + r };
@@ -303,6 +343,111 @@
       }
     }
 
+    /* v30: HATCH SOLID 경계 파싱 (현재 record = recCodes/recVals[0..recN)).
+     *   boundary path(92): 비트2=폴리라인 경계(72 bulge, 73 닫힘, 93 꼭짓점 수 → 10/20/42)
+     *                      아니면 에지 경계(93 에지 수 → 72 에지 종류: 1 선, 2 원호)
+     *   반환: 닫힌 경계 점 배열(Float64Array) 목록. 패턴 빗금(ANSI32·AR-CONC 등)은 null(기존처럼 안 그림). */
+    function parseHatchBoundaries() {
+      var i = 0, pat = '', solid = false, got70 = false, nPaths = 0;
+      while (i < recN) {
+        var c = recCodes[i], val = recVals[i];
+        if (c === 2 && !pat) pat = String(val).trim();
+        else if (c === 70 && !got70) { solid = (parseInt(val, 10) & 1) === 1; got70 = true; }
+        else if (c === 91) { nPaths = parseInt(val, 10) || 0; i++; break; }
+        i++;
+      }
+      if (!(solid || pat.toUpperCase() === 'SOLID')) return null;
+      var paths = [];
+      for (var p = 0; p < nPaths; p++) {
+        while (i < recN && recCodes[i] !== 92) i++;
+        if (i >= recN) break;
+        var flags = parseInt(recVals[i], 10) || 0; i++;
+        var j;
+        if (flags & 2) {
+          var closedP = 1, nv = 0;
+          while (i < recN && recCodes[i] !== 93) {
+            if (recCodes[i] === 73) closedP = parseInt(recVals[i], 10) || 0;
+            i++;
+          }
+          if (i < recN) { nv = parseInt(recVals[i], 10) || 0; i++; }
+          var xs = [], ys = [], bul = [];
+          while (nv > 0 && i < recN) {
+            if (recCodes[i] === 10) {
+              var x = +recVals[i]; i++;
+              var y = 0, b = 0;
+              while (i < recN && (recCodes[i] === 20 || recCodes[i] === 30 || recCodes[i] === 42)) {
+                if (recCodes[i] === 20) y = +recVals[i];
+                else if (recCodes[i] === 42) b = +recVals[i] || 0;
+                i++;
+              }
+              xs.push(x); ys.push(y); bul.push(b); nv--;
+            } else if (recCodes[i] === 97) break;
+            else i++;
+          }
+          if (xs.length >= 2) {
+            var hasB = false;
+            for (j = 0; j < bul.length; j++) if (bul[j]) { hasB = true; break; }
+            var pts;
+            if (hasB) pts = expandBulgedPts(xs, ys, bul, closedP !== 0);
+            else {
+              pts = [];
+              for (j = 0; j < xs.length; j++) pts.push(xs[j], ys[j]);
+            }
+            paths.push(new Float64Array(pts));
+          }
+          while (i < recN && recCodes[i] === 97) { i++; while (i < recN && recCodes[i] === 330) i++; }
+        } else {
+          var nEdges = 0;
+          while (i < recN && recCodes[i] !== 93) i++;
+          if (i < recN) { nEdges = parseInt(recVals[i], 10) || 0; i++; }
+          var ex = [], ey = [], bad = false;
+          for (var e = 0; e < nEdges && i < recN; e++) {
+            while (i < recN && recCodes[i] !== 72) i++;
+            if (i >= recN) { bad = true; break; }
+            var et = parseInt(recVals[i], 10) || 0; i++;
+            if (et === 1) {
+              var sx = null, sy = null, exx = null, eyy = null;
+              while (i < recN && recCodes[i] !== 72 && recCodes[i] !== 97) {
+                var cc1 = recCodes[i], v1 = recVals[i];
+                if (cc1 === 10) sx = +v1; else if (cc1 === 20) sy = +v1;
+                else if (cc1 === 11) exx = +v1; else if (cc1 === 21) eyy = +v1;
+                i++;
+              }
+              if (sx === null || sy === null || exx === null || eyy === null) { bad = true; break; }
+              if (!ex.length) { ex.push(sx); ey.push(sy); }
+              ex.push(exx); ey.push(eyy);
+            } else if (et === 2) {
+              var cx = 0, cy = 0, r = 0, a0 = 0, a1 = 0, ccw = 1;
+              while (i < recN && recCodes[i] !== 72 && recCodes[i] !== 97) {
+                var cc2 = recCodes[i], v2 = recVals[i];
+                if (cc2 === 10) cx = +v2; else if (cc2 === 20) cy = +v2;
+                else if (cc2 === 40) r = +v2;
+                else if (cc2 === 50) a0 = +v2; else if (cc2 === 51) a1 = +v2;
+                else if (cc2 === 73) ccw = parseInt(v2, 10) || 0;
+                i++;
+              }
+              var t0 = a0 * Math.PI / 180, t1 = a1 * Math.PI / 180;
+              if (ccw) { while (t1 < t0) t1 += Math.PI * 2; }
+              else { while (t1 > t0) t1 -= Math.PI * 2; }
+              var nS = Math.max(2, Math.min(24, Math.ceil(Math.abs(t1 - t0) / (Math.PI / 16))));
+              if (!ex.length) { ex.push(cx + r * Math.cos(t0)); ey.push(cy + r * Math.sin(t0)); }
+              for (var q2 = 1; q2 <= nS; q2++) {
+                var tq = t0 + (t1 - t0) * q2 / nS;
+                ex.push(cx + r * Math.cos(tq)); ey.push(cy + r * Math.sin(tq));
+              }
+            } else { bad = true; break; }
+          }
+          if (!bad && ex.length >= 3) {
+            var ea = new Float64Array(ex.length * 2);
+            for (var ek = 0; ek < ex.length; ek++) { ea[ek * 2] = ex[ek]; ea[ek * 2 + 1] = ey[ek]; }
+            paths.push(ea);
+          }
+          while (i < recN && recCodes[i] === 97) { i++; while (i < recN && recCodes[i] === 330) i++; }
+        }
+      }
+      return paths.length ? paths : null;
+    }
+
     /* Parse current record (already in recCodes/recVals) as entity of type `type` into list. */
     function readEntityInto(type, list) {
       var i, c, val;
@@ -398,8 +543,24 @@
           ep.push(ex + evx * Math.cos(ang) - evy * eratio * Math.sin(ang), ey + evy * Math.cos(ang) + evx * eratio * Math.sin(ang));
         }
         list.push({ t: 'POLY', layer: layerName, color: color, xs: ep.filter(function (_, idx) { return idx % 2 === 0; }), ys: ep.filter(function (_, idx) { return idx % 2 === 1; }), bul: [], closed: false });
+      } else if (type === 'SOLID') {
+        // v30: SOLID/Trace 4꼭짓점 — 저장 순서는 1,2,4,3 (3번째와 4번째가 서로 바뀌어 있다)
+        var s1x = 0, s1y = 0, s2x = 0, s2y = 0, s3x = 0, s3y = 0, s4x = 0, s4y = 0, has4 = false;
+        for (i = 0; i < recN; i++) {
+          c = recCodes[i]; val = recVals[i];
+          if (c === 10) s1x = +val; else if (c === 20) s1y = +val;
+          else if (c === 11) s2x = +val; else if (c === 21) s2y = +val;
+          else if (c === 12) s3x = +val; else if (c === 22) s3y = +val;
+          else if (c === 13) { s4x = +val; has4 = true; } else if (c === 23) s4y = +val;
+        }
+        var q4x = has4 ? s4x : s3x, q4y = has4 ? s4y : s3y;
+        list.push({ t: 'SOLID', layer: layerName, color: color, xs: [s1x, s2x, q4x, s3x], ys: [s1y, s2y, q4y, s3y] });
+      } else if (type === 'HATCH') {
+        // v30: HATCH SOLID 경계(3·4번째 꼭짓점 포함) — 패턴 빗금(ANSI32·AR-CONC 등)은 건너뛴다
+        var hpaths = parseHatchBoundaries();
+        if (hpaths) list.push({ t: 'HATCH', layer: layerName, color: color, paths: hpaths });
       }
-      // other types (HATCH, SPLINE, DIMENSION, ...) are skipped
+      // other types (SPLINE, DIMENSION, ...) are skipped
       return layerName;
     }
 
@@ -411,7 +572,7 @@
     var topEntities = []; // block-local temp; model space handled separately
 
     /* --- geometry emit helpers --- */
-    function emitPoly(layerIdx, color, xs, ys, bul, closed) {
+    function emitPoly(layerIdx, color, xs, ys, bul, closed, width) {
       var n = xs.length;
       if (n < 2) return;
       var hasBulge = false;
@@ -419,33 +580,11 @@
       if (!hasBulge) {
         var pts = new Float64Array(n * 2);
         for (var j = 0; j < n; j++) { pts[j * 2] = xs[j]; pts[j * 2 + 1] = ys[j]; }
-        prims.push(mkPoly(layerIdx, color, pts, closed));
+        prims.push(mkPoly(layerIdx, color, pts, closed, width));
         return;
       }
-      var out = [];
-      var segs = closed ? n : n - 1;
-      for (var s = 0; s < segs; s++) {
-        var i0 = s, i1 = (s + 1) % n;
-        var x0 = xs[i0], y0 = ys[i0], x1 = xs[i1], y1 = ys[i1], b = bul[i0];
-        if (s === 0) out.push(x0, y0);
-        if (!b) { out.push(x1, y1); continue; }
-        var dx = x1 - x0, dy = y1 - y0, c2 = Math.sqrt(dx * dx + dy * dy);
-        if (c2 < 1e-9) { out.push(x1, y1); continue; }
-        var theta = 4 * Math.atan(b);
-        var mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-        var lx = -dy / c2, ly = dx / c2;
-        var off = c2 / (2 * Math.tan(theta / 2));
-        var ccx = mx - lx * off, ccy = my - ly * off;
-        var rr = c2 / (2 * Math.sin(Math.abs(theta) / 2));
-        var a0 = Math.atan2(y0 - ccy, x0 - ccx);
-        var steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(theta) / (Math.PI / 12))));
-        for (var q = 1; q < steps; q++) {
-          var aa = a0 + theta * q / steps;
-          out.push(ccx + rr * Math.cos(aa), ccy + rr * Math.sin(aa));
-        }
-        out.push(x1, y1);
-      }
-      prims.push(mkPoly(layerIdx, color, new Float64Array(out), closed));
+      var out = expandBulgedPts(xs, ys, bul, closed);
+      prims.push(mkPoly(layerIdx, color, new Float64Array(out), closed, width));
     }
 
     function flattenInsert(e, batch) {
@@ -472,28 +611,31 @@
           if (!n) continue;
           var hasB = false;
           for (var q = 0; q < n; q++) if (be.bul[q]) { hasB = true; break; }
+          var bw = be.constWidth ? be.constWidth * Math.abs(sx) : 0;   // v30: 굵은 획(const_width) 유지
           if (!hasB) {
             var pts = new Float64Array(n * 2);
             for (var j = 0; j < n; j++) { var p = tp(be.xs[j], be.ys[j]); pts[j * 2] = p[0]; pts[j * 2 + 1] = p[1]; }
-            batch.push(mkPoly(li, col, pts, be.closed));
+            batch.push(mkPoly(li, col, pts, be.closed, bw));
           } else {
-            // approximate bulged polyline by sampling locally
-            var out = [];
-            var segs = be.closed ? n : n - 1;
-            for (var s = 0; s < segs; s++) {
-              var i0 = s, i1 = (s + 1) % n;
-              var x0 = be.xs[i0], y0 = be.ys[i0], x1 = be.xs[i1], y1 = be.ys[i1], bg = be.bul[i0];
-              if (s === 0) { var pp = tp(x0, y0); out.push(pp[0], pp[1]); }
-              if (!bg) { var pe = tp(x1, y1); out.push(pe[0], pe[1]); continue; }
-              var theta = 4 * Math.atan(bg), ddx = x1 - x0, ddy = y1 - y0, c2 = Math.hypot(ddx, ddy);
-              var mx = (x0 + x1) / 2, my = (y0 + y1) / 2, off = c2 / (2 * Math.tan(theta / 2));
-              var ccx = mx + ddy / c2 * off, ccy = my - ddx / c2 * off, rr = c2 / (2 * Math.sin(Math.abs(theta) / 2));
-              var a0 = Math.atan2(y0 - ccy, x0 - ccx), steps = Math.max(2, Math.min(24, Math.ceil(Math.abs(theta) / (Math.PI / 12))));
-              for (var w = 1; w < steps; w++) { var aa = a0 + theta * w / steps; var pq = tp(ccx + rr * Math.cos(aa), ccy + rr * Math.sin(aa)); out.push(pq[0], pq[1]); }
-              var pe2 = tp(x1, y1); out.push(pe2[0], pe2[1]);
-            }
-            batch.push(mkPoly(li, col, new Float64Array(out), be.closed));
+            // v30: 블록 좌표에서 bulge 원호를 펼친 뒤 삽입 변환 (이전에는 부호가 반대여서 원호가 반대로 그려졌다)
+            var local = expandBulgedPts(be.xs, be.ys, be.bul, !!be.closed);
+            var out = new Float64Array(local.length);
+            for (var w = 0; w < local.length; w += 2) { var pq = tp(local[w], local[w + 1]); out[w] = pq[0]; out[w + 1] = pq[1]; }
+            batch.push(mkPoly(li, col, out, be.closed, bw));
           }
+        } else if (be.t === 'HATCH') {
+          // v30: 블록 내부 HATCH SOLID — 경계 점을 삽입 변환해 그대로 채운다
+          var hf = [];
+          for (var hp = 0; hp < be.paths.length; hp++) {
+            var src = be.paths[hp], dst = new Float64Array(src.length);
+            for (var hk = 0; hk + 1 < src.length; hk += 2) { var hq = tp(src[hk], src[hk + 1]); dst[hk] = hq[0]; dst[hk + 1] = hq[1]; }
+            hf.push(dst);
+          }
+          if (hf.length) batch.push(mkFill(li, col, hf));
+        } else if (be.t === 'SOLID') {
+          var sf = new Float64Array(8);
+          for (var sk = 0; sk < 4; sk++) { var sq = tp(be.xs[sk], be.ys[sk]); sf[sk * 2] = sq[0]; sf[sk * 2 + 1] = sq[1]; }
+          batch.push(mkFill(li, col, [sf]));
         } else if (be.t === 'CIRCLE') {
           if (uniform) {
             var c0 = tp(be.cx, be.cy);
@@ -574,7 +716,7 @@
         }
         var entHandle = '';
         for (var hi = 0; hi < recN; hi++) { if (recCodes[hi] === 5) { entHandle = String(recVals[hi]).trim().toUpperCase(); break; } }
-        if (type === 'LINE' || type === 'LWPOLYLINE' || type === 'CIRCLE' || type === 'ARC' || type === 'POINT' || type === 'TEXT' || type === 'MTEXT' || type === 'ELLIPSE') {
+        if (type === 'LINE' || type === 'LWPOLYLINE' || type === 'CIRCLE' || type === 'ARC' || type === 'POINT' || type === 'TEXT' || type === 'MTEXT' || type === 'ELLIPSE' || type === 'SOLID' || type === 'HATCH') {
           var batch = [];
           readEntityInto(type, batch);
           for (var bi = 0; bi < batch.length; bi++) {
@@ -583,8 +725,14 @@
               prims.push(mkLine(li, e.color, e.x1, e.y1, e.x2, e.y2));
               rawEntities.push({ t: 'LINE', h: entHandle, layer: layerName, color: e.color, x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2 });
             } else if (e.t === 'POLY') {
-              emitPoly(li, e.color, e.xs, e.ys, e.bul, e.closed);
+              emitPoly(li, e.color, e.xs, e.ys, e.bul, e.closed, e.constWidth || 0);
               rawEntities.push({ t: 'POLYLINE', h: entHandle, layer: layerName, color: e.color, xs: e.xs.slice(), ys: e.ys.slice(), bul: e.bul.slice(), closed: e.closed, constWidth: e.constWidth || 0 });
+            } else if (e.t === 'HATCH') {
+              prims.push(mkFill(li, e.color, e.paths));
+            } else if (e.t === 'SOLID') {
+              var sa = new Float64Array(8);
+              for (var si = 0; si < 4; si++) { sa[si * 2] = e.xs[si]; sa[si * 2 + 1] = e.ys[si]; }
+              prims.push(mkFill(li, e.color, [sa]));
             } else if (e.t === 'CIRCLE') prims.push(mkCircle(li, e.color, e.cx, e.cy, e.r));
             else if (e.t === 'ARC') prims.push(mkArc(li, e.color, e.cx, e.cy, e.r, e.a0, e.a1));
             else if (e.t === 'POINT') prims.push(mkPoint(li, e.color, e.x, e.y));

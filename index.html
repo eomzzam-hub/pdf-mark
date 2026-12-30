@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=29">
+<link rel="stylesheet" href="styles.css?v=30">
 </head>
 <body>
 <div id="app">
@@ -79,8 +79,8 @@
         <button type="button" id="btnGps" class="dxf-gps-btn" title="GPS 내 위치"><span>내 위치</span></button>
         <button type="button" id="btnRotate" class="dxf-gps-btn rotate-btn" title="도면 고정 / 내 방향 회전"><span id="rotateLabel">북쪽 위</span></button>
         <div id="northBadge" class="north-badge" aria-hidden="true">N</div>
+        <select id="dxfCrsSelect" class="dxf-crs-select" aria-label="좌표계"></select>
       </div>
-      <select id="dxfCrsSelect" class="dxf-crs-select" aria-label="좌표계"></select>
       <div id="gpsChip" class="gps-chip hidden"><span class="dot"></span><span id="gpsText"></span></div>
     </div>
 
@@ -277,7 +277,7 @@
           <ul>
             <li>상단 <b>[열기]</b>(또는 첫 화면 <b>[도면 열기]</b>)로 도면을 엽니다. <b>.pdf</b>는 PDF 모드, <b>.dxf</b>는 DXF 모드로 자동으로 열립니다. 다음에 다시 열면 최근 도면과 작업 내용이 자동으로 복원됩니다.</li>
             <li><b>DXF 모드</b>에서도 작업일보·사진·넘버링·찾기·자동/수동이 똑같이 동작합니다. 원본 <b>.dxf</b>를 다시 열면 어제 찍은 마킹·넘버링·작업일보·사진 장수가 그대로 복원됩니다.</li>
-            <li>DXF 모드의 <b>[내 위치]</b>는 GPS 위치를 도면에 파란 점으로, 나침반 방위를 부채꼴로 표시합니다. <b>[북쪽 위] ↔ [내 방향]</b>으로 도면 회전을 바꿉니다(좌표계는 도면 범위에서 자동 추정, 필요하면 아래 칸에서 변경).</li>
+            <li>DXF 모드의 <b>[내 위치]</b>는 GPS 위치를 도면에 파란 점으로, 나침반 방위를 부채꼴로 표시합니다. <b>[북쪽 위] ↔ [내 방향]</b>으로 도면 회전을 바꿉니다(좌표계는 도면 범위에서 자동 추정, 필요하면 <b>N</b> 옆 좌표계 칸에서 변경).</li>
             <li><b>[넘버링]</b>을 누르고 첫 번호와 머리말(HT), 자릿수(백단위·천단위)를 정한 뒤 도면을 탭하면 HT-001, HT-002… 순서로 찍힙니다. 넘버링 탭을 한 번 더 누르면 다음 번호를 직접 바꿀 수 있습니다.</li>
             <li>상단 가운데 <b>[자동]/[수동]</b> 버튼으로 심볼·글자 → 작업일보 자동 입력을 켜고 끕니다(평소에는 자동).</li>
             <li>도면 오른쪽 위 <b>[찾기]</b>에 번호를 입력해 그 번호로 바로 이동하거나, 작업일보의 일련번호 칸을 <b>0.45초 꾹</b> 눌러 도면의 그 번호로 이동합니다.</li>
@@ -569,11 +569,11 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=29"></script>
-<script src="vector.js?v=29"></script>
-<script src="dxf-io.js?v=29"></script>
-<script src="geo.js?v=29"></script>
-<script src="dxf-mode.js?v=29"></script>
-<script src="app.js?v=29"></script>
+<script src="symbols.js?v=30"></script>
+<script src="vector.js?v=30"></script>
+<script src="dxf-io.js?v=30"></script>
+<script src="geo.js?v=30"></script>
+<script src="dxf-mode.js?v=30"></script>
+<script src="app.js?v=30"></script>
 </body>
 </html>
