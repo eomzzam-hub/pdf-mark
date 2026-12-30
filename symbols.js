@@ -106,11 +106,13 @@
     return ops;
   }
 
-  // ---- 4b. 집수받이 (v10: 오수받이 완전 복제 — 원 + X + 우하단 그림자 초승달 + 아래 사분면 검정 채움) --
-  // 오수받이 X선의 아래쪽 두 광선 끝(원 위의 점, r=0.6)과 아래 원호로 둘러싸인 부채꼴.
-  // v10: 오수받이(_BS_오수받이)와 동일한 그림자 초승달(shadowCircle)을 먼저 깔고 그 위에 흰 원·아래 채움·X.
-  var JIPSU_A0 = Math.atan2(-0.417562362, -0.430861549);   // 왼쪽 아래 광선 끝 각도 (≈ -135.9°)
-  var JIPSU_A1 = Math.atan2(-0.430861549, 0.417562362);    // 오른쪽 아래 광선 끝 각도 (≈ -45.9°)
+  // ---- 4b. 집수받이 (v29: 오수받이 + 우하단 그림자 초승달 + 위쪽 사분면(상단 45°~135°) 검정 채움) --
+  // 정답 원본: downloads/배수설비_심볼.dxf `집수받이` 블록의 두 번째 SOLID HATCH
+  //   [(-0.4176, 0.4309) → (0,0) → (0.4309, 0.4176) →(bulge 0.4142 원호)→ 왼쪽 위]
+  // 오수받이 X선의 위쪽 두 광선 끝(원 위의 점, r=0.6)과 위 원호로 둘러싸인 부채꼴.
+  // v10: 오수받이(_BS_오수받이)와 동일한 그림자 초승달(shadowCircle)을 먼저 깔고 그 위에 흰 원·위쪽 채움·X.
+  var JIPSU_A0 = Math.atan2(0.417562362, 0.430861549);     // 오른쪽 위 광선 끝 각도 (≈ 44.1°)
+  var JIPSU_A1 = Math.atan2(0.430861549, -0.417562362);    // 왼쪽 위 광선 끝 각도 (≈ 134.1°)
   var JIPSU_FILL = (function () {
     var pts = [[0, 0]];
     var N = 48;
@@ -244,16 +246,18 @@
   var GATE_BOUND = { type: 'rect', cx: 50, cy: 50, x0: -34.044, y0: 30.682, x1: 134.044, y1: 69.318 };
 
   // Tray order (left → right), Korean names, DXF layers and ACI colors — v9: 9종 (집수받이 추가).
+  // v29: DXF 모드에서 쓰는 실제 CAD 블록 이름 — 문방리.dxf·배수설비_심볼.dxf 의 블록 이름과 동일.
+  //   (PDF 모드 DXF 내보내기의 기존 블록 이름(sym.block || sym.layer)은 그대로 둔다 → 회귀 없음)
   var SYMBOLS = [
-    { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     aci: 7, build: buildK,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
-    { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   aci: 7, build: buildW,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
-    { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   aci: 7, build: buildSqX,   bound: SQX_BOUND,   org: [SQX.ox, SQX.oy] },
-    { id: 'cx',    num: 7, name: '오수받이', layer: '_HT_오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'jipsu', num: 8, name: '집수받이', layer: '_HT_집수받이', block: '_BS_집수받이', aci: 7, build: buildJipsu, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'slash', num: 9, name: '우수받이', layer: '_HT_우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
-    { id: 'valve', num: 4, name: '마당수도', layer: '_HT_마당수도', aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
-    { id: 'gate',  num: 5, name: '대문',     layer: '_HT_대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
-    { id: 'hatch', num: 6, name: '수거식',   layer: '_HT_수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
+    { id: 'k',     num: 1, name: '주방',     layer: '_HT_주방',     dxfBlock: '부엌',     aci: 7, build: buildK,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
+    { id: 'w',     num: 2, name: '수세식',   layer: '_HT_수세식',   dxfBlock: '수세식',   aci: 7, build: buildW,     bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] },
+    { id: 'sqx',   num: 3, name: '정화조',   layer: '_HT_정화조',   dxfBlock: '정화조',   aci: 7, build: buildSqX,   bound: SQX_BOUND,   org: [SQX.ox, SQX.oy] },
+    { id: 'cx',    num: 7, name: '오수받이', layer: '_HT_오수받이', dxfBlock: '오수받이', aci: 7, build: buildCX,    bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'jipsu', num: 8, name: '집수받이', layer: '_HT_집수받이', dxfBlock: '집수받이', block: '_BS_집수받이', aci: 7, build: buildJipsu, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'slash', num: 9, name: '우수받이', layer: '_HT_우수받이', dxfBlock: '우수받이', aci: 7, build: buildSlash, bound: SMALL_BOUND, org: [SMALL.ox, SMALL.oy] },
+    { id: 'valve', num: 4, name: '마당수도', layer: '_HT_마당수도', dxfBlock: '수도',     aci: 7, build: buildValve, bound: VALVE_BOUND, org: [VALVE.ox, VALVE.oy], viewBox: '-4 -4 108 108' },
+    { id: 'gate',  num: 5, name: '대문',     layer: '_HT_대문',     dxfBlock: '대문',     aci: 7, build: buildGate,  bound: GATE_BOUND,  org: [50, 50], viewBox: '-38 24 176 52' },
+    { id: 'hatch', num: 6, name: '수거식',   layer: '_HT_수거식',   dxfBlock: '수거식',   aci: 7, build: buildHatch, bound: BIG_BOUND,   org: [BIG.ox, BIG.oy] }
   ];
   // v23: 트레이 번호 재배치 — 1 주방 2 수세식 3 정화조 4 마당수도 5 대문 6 수거식 7 오수받이 8 집수받이 9 우수받이
 
@@ -504,14 +508,15 @@
       { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
       { t: 'poly', w: 0, pts: [[-0.430861549, -0.417562362], [0.430861549, 0.417562362]] }
     ] },
-    // v10 집수받이: 오수받이 완전 복제(그림자 초승달 HATCH + ARC + 원 + X) + 아래 사분면 SOLID HATCH
+    // v29 집수받이: 오수받이 복제(그림자 초승달 HATCH + ARC + 원 + X) + 위쪽 사분면(45°~135°) SOLID HATCH
+    //   정답 원본(배수설비_심볼.dxf 집수받이) 그대로: 첫 점 (-0.4176,0.4309), (0,0), (0.4309,0.4176) 에 bulge 0.4142 → 위 원호
     jipsu: { org: SMALL, prims: [
       { t: 'hatch', paths: [CRESCENT_SMALL], seed: [0.2489479, -0.6425246], pxsize: 0.00287234 },
       { t: 'hatch', paths: [[
-        [0, 0, 0],
-        [-0.430861549, -0.417562362, 0.414213562],
-        [0.417562362, -0.430861549, 0]
-      ]], seed: [0.0, -0.25], pxsize: 0.00287234 },
+        [-0.417562362, 0.430861549, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.430861549, 0.417562362, 0.414213562]
+      ]], seed: [-0.0077888394, 0.3612620179], pxsize: 0.0112842226 },
       { t: 'circle', cx: 0, cy: 0, r: 0.6 },
       { t: 'arc', cx: 0.05174749, cy: -0.120637929, r: 0.6, a0: 196.9367, a1: 29.49701 },
       { t: 'poly', w: 0, pts: [[-0.417562362, 0.430861549], [0.417562362, -0.430861549]] },
@@ -553,15 +558,34 @@
     ] }
   };
 
-  function dxfBlockPrims(id) {
+  // opts.cad = true (v29 DXF 모드): 실제 CAD 블록 단위 그대로 — 배수설비_심볼.dxf·문방리.dxf 의 블록과 1:1.
+  //   S=1, 원점 보정 없음(circle r=0.8/0.6), 대문은 1/55.25 배율 + 안쪽 채움 HATCH SOLID 2 paths.
+  function dxfBlockPrims(id, opts) {
+    var cad = !!(opts && opts.cad);
     var geo = DXF_GEO[id];
     var out = [];
     if (!geo) {
+      var g = GATE;
+      if (cad) {
+        // 정답 원본 대문 블록(배수설비_심볼.dxf): 연결선 LWPOLY + 바깥 사각형 2 + 안쪽 채움 HATCH SOLID(2 paths) + 안쪽 사각형 2(LWPOLY 닫힘)
+        var ScCad = 1 / 55.25;
+        var Pc = function (lx, ly) { return [(lx - 50) * ScCad, -(ly - 50) * ScCad]; };
+        var mapC = function (arr) { return arr.map(function (p) { return Pc(p[0], p[1]); }); };
+        out.push({ t: 'poly', w: 0, pts: mapC([[g.outerX1L, 50], [g.outerX0R, 50]]) });
+        out.push({ t: 'poly', closed: true, pts: mapC([[g.outerX0L, g.oy0], [g.outerX1L, g.oy0], [g.outerX1L, g.oy1], [g.outerX0L, g.oy1]]) });
+        out.push({ t: 'hatch', paths: [
+          mapC([[g.innerX0L, g.innerY0], [g.innerX1L, g.innerY0], [g.innerX1L, g.innerY1], [g.innerX0L, g.innerY1]]),
+          mapC([[g.innerX0R, g.innerY0], [g.innerX1R, g.innerY0], [g.innerX1R, g.innerY1], [g.innerX0R, g.innerY1]])
+        ], seed: Pc(g.innerX0L, g.innerY0), pxsize: 0.0047239223497979 });
+        out.push({ t: 'poly', closed: true, pts: mapC([[g.innerX0L, g.innerY0], [g.innerX1L, g.innerY0], [g.innerX1L, g.innerY1], [g.innerX0L, g.innerY1]]) });
+        out.push({ t: 'poly', closed: true, pts: mapC([[g.outerX0R, g.oy0], [g.outerX1R, g.oy0], [g.outerX1R, g.oy1], [g.outerX0R, g.oy1]]) });
+        out.push({ t: 'poly', closed: true, pts: mapC([[g.innerX0R, g.innerY0], [g.innerX1R, g.innerY0], [g.innerX1R, g.innerY1], [g.innerX0R, g.innerY1]]) });
+        return out;
+      }
       // v26: 대문 — 100 box unit → 0.01 pt. buildGate() 의 inner solid 사각형 2개는 fill: ink (#000000) 라
       //      SHADOW (#000000) 와 문자열이 같아 예전 필터(fill === SHADOW 면 continue)에 통째로 걸려
       //      빠졌다. GATE 좌표에서 직접 prims 를 만들고 inner 사각형 2개는 SOLID (AcDbTrace, ACI 7) 로 내보낸다.
       //      (DXF_GEO 를 쓰는 다른 8종 심볼은 이 가지에 오지 않으므로 그림자에 영향 없음)
-      var g = GATE;
       var Sc = 0.01; // 100 symbol units = 1.0 pt
       var Pg = function (lx, ly) { return [(lx - 50) * Sc, -(ly - 50) * Sc]; };
       var mapPts = function (arr) { return arr.map(function (p) { return Pg(p[0], p[1]); }); };
@@ -574,7 +598,8 @@
       return out;
     }
     var o = geo.org;
-    var tx = (o.ox - 50) * 0.01, ty = (50 - o.oy) * 0.01;
+    var S = cad ? 1 : 0.5533;
+    var tx = cad ? 0 : (o.ox - 50) * 0.01, ty = cad ? 0 : (50 - o.oy) * 0.01;
     function D(x, y) { return [tx + x * S, ty + y * S]; }
     for (var k = 0; k < geo.prims.length; k++) {
       var pr = geo.prims[k];

@@ -278,7 +278,7 @@
   var pageProxy = null;
   var pageW = 0, pageH = 0;
 
-  var view = { scale: 1, tx: 0, ty: 0 };
+  var view = { scale: 1, tx: 0, ty: 0, rot: 0 };
   var fitted = false;
 
   // 성능 레이어
@@ -334,6 +334,18 @@
   var vertexEdit = null;     // {uid, dragIdx} — 정점 편집 모드
   var longPress = null;      // {timer, pointerId, pos, page} — 1초 꾹 누르기 감지
   var lastPdfRestoring = false;
+  // ── v29: DXF 모드 상태 (.dxf 선택 시 자동 전환) ───────────────────────────
+  var docMode = 'pdf';            // 'pdf' | 'dxf'
+  var dxfBytes = null;
+  var lastDxfDraw = null;
+  var CAD_PER_PT = 0.5533;        // 후영리 PDF 실측 1 CAD unit = 0.5533 pt (PDF 모드 심볼 1.0pt = 실척 CAD 블록)
+  var DXF_SYMBOL_SIZE = 1 / CAD_PER_PT;   // DXF 페이지(DXF 1단위=1단위)에서 심볼 상자 = 1.807 → 블록 r=0.8 그대로
+  var DXF_TEXT_SIZE = 1.0;        // v29 글자 크기 1.0 (넘버링·메모)
+  function isDxfMode() { return docMode === 'dxf' && !!(window.PDFMarkDXF && window.PDFMarkDXF._state && window.PDFMarkDXF._state.model); }
+  function hasDoc() { return !!pdfJsDoc || isDxfMode(); }
+  function curSymbolSize() { return docMode === 'dxf' ? DXF_SYMBOL_SIZE : SYMBOL_SIZE; }
+  function curNumberSize() { return docMode === 'dxf' ? DXF_TEXT_SIZE : NUMBER_STYLE.size; }
+  function curTextSize() { return docMode === 'dxf' ? DXF_TEXT_SIZE : TEXT_STYLE.size; }
 
   // 포인터/제스처
   var pointers = new Map();
@@ -350,7 +362,10 @@
   function uid() { return 'u' + (++uidCounter) + '_' + Math.floor(Math.random() * 1e6).toString(36); }
   function lwSize() { return LINE_WIDTH; }
   function lineStyle(kind) { return LINE_STYLES[kind] || null; }
-  function linePtWidth(kind) { var st = LINE_STYLES[kind]; return st ? st.ptWidth : LINE_WIDTH; }
+  function linePtWidth(kind) {
+    if (docMode === 'dxf') return 0.05;   // v29 DXF 모드: 화면 선 굵기 = DXF const_width(0.05) 기준
+    var st = LINE_STYLES[kind]; return st ? st.ptWidth : LINE_WIDTH;
+  }
   function kindColor(kind) { var st = lineStyle(kind); return st ? st.color : '#0000FF'; }
   function symById(id) { return Symbols.get(id); }
   function findAnnByUid(u) { for (var i = 0; i < annotations.length; i++) if (annotations[i].uid === u) return annotations[i]; return null; }
@@ -395,7 +410,10 @@
   function fitView() {
     var s = cssSize();
     if (!pageW || !pageH || !s.w || !s.h) return;
-    var sc = Math.min(s.w / pageW, s.h / pageH) * 0.98;
+    var rot = view.rot || 0;
+    var c = Math.abs(Math.cos(rot)), sn = Math.abs(Math.sin(rot));
+    var bw = pageW * c + pageH * sn, bh = pageW * sn + pageH * c;
+    var sc = Math.min(s.w / bw, s.h / bh) * 0.98;
     view.scale = sc;
     view.tx = (s.w - pageW * sc) / 2;
     view.ty = (s.h - pageH * sc) / 2;
@@ -406,14 +424,36 @@
     if (!pageW) return;
     var pw = pageW * view.scale, ph = pageH * view.scale;
     view.scale = clamp(view.scale, minScale(), maxScale());
+    if (view.rot) return;   // v29: 회전(내 방향) 중에는 중심 고정만 하고 가장자리 클램프는 건너뜀
     pw = pageW * view.scale; ph = pageH * view.scale;
     if (pw <= s.w) view.tx = (s.w - pw) / 2;
     else view.tx = clamp(view.tx, s.w - pw, 0);
     if (ph <= s.h) view.ty = (s.h - ph) / 2;
     else view.ty = clamp(view.ty, s.h - ph, 0);
   }
-  function toPage(css) { return { x: (css.x - view.tx) / view.scale, y: (css.y - view.ty) / view.scale }; }
-  function pageToCss(px, py) { return { x: view.tx + px * view.scale, y: view.ty + py * view.scale }; }
+  // v29: view.rot(라디안, 화면 중앙 기준 회전 — DXF 모드 나침반 '내 방향'에서만 사용). rot=0 이면 기존과 100% 동일.
+  function cssUnrotate(x, y) {
+    var rot = view.rot || 0;
+    if (!rot) return { x: x, y: y };
+    var s = cssSize(), cx = s.w / 2, cy = s.h / 2;
+    var dx = x - cx, dy = y - cy, c = Math.cos(-rot), sn = Math.sin(-rot);
+    return { x: cx + dx * c - dy * sn, y: cy + dx * sn + dy * c };
+  }
+  function cssRotate(x, y) {
+    var rot = view.rot || 0;
+    if (!rot) return { x: x, y: y };
+    var s = cssSize(), cx = s.w / 2, cy = s.h / 2;
+    var dx = x - cx, dy = y - cy, c = Math.cos(rot), sn = Math.sin(rot);
+    return { x: cx + dx * c - dy * sn, y: cy + dx * sn + dy * c };
+  }
+  function panBy(dx, dy) {
+    var rot = view.rot || 0;
+    if (!rot) { view.tx += dx; view.ty += dy; return; }
+    var c = Math.cos(-rot), sn = Math.sin(-rot);
+    view.tx += dx * c - dy * sn; view.ty += dx * sn + dy * c;
+  }
+  function toPage(css) { var u = cssUnrotate(css.x, css.y); return { x: (u.x - view.tx) / view.scale, y: (u.y - view.ty) / view.scale }; }
+  function pageToCss(px, py) { var q = cssRotate(view.tx + px * view.scale, view.ty + py * view.scale); return { x: q.x, y: q.y }; }
   function localXY(e) {
     var r = canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -421,10 +461,21 @@
   function zoomAt(cssPt, factor) {
     var ns = clamp(view.scale * factor, minScale(), maxScale());
     var k = ns / view.scale;
-    view.tx = cssPt.x - (cssPt.x - view.tx) * k;
-    view.ty = cssPt.y - (cssPt.y - view.ty) * k;
+    var u = cssUnrotate(cssPt.x, cssPt.y);
+    view.tx = u.x - (u.x - view.tx) * k;
+    view.ty = u.y - (u.y - view.ty) * k;
     view.scale = ns;
     clampView();
+  }
+  // 페이지 좌표 → 캔버스(device px) 변환 (회전 포함). rot=0 이면 기존 setTransform 과 동일.
+  function setPageTransform(ctx, d, W, H) {
+    var rot = view.rot || 0;
+    if (!rot) { ctx.setTransform(d * view.scale, 0, 0, d * view.scale, d * view.tx, d * view.ty); return; }
+    var s = d * view.scale, c = Math.cos(rot), sn = Math.sin(rot);
+    var mx = W * d / 2, my = H * d / 2;
+    var e = mx - c * mx + sn * my + d * (c * view.tx - sn * view.ty);
+    var f = my - sn * mx - c * my + d * (sn * view.tx + c * view.ty);
+    ctx.setTransform(c * s, sn * s, -sn * s, c * s, e, f);
   }
 
   // ── v10: 마지막 확대/이동 위치 자동 복원 (PDF name+size 기준, 250ms 디바운스) ──
@@ -433,13 +484,13 @@
   var viewDirty = false;
   function viewStoreKey() { return VIEW_KEY_PREFIX + pdfName + '|' + pdfSize; }
   function writeViewState() {
-    if (!pdfName || !pageW || !pdfJsDoc) return;
+    if (!pdfName || !pageW || !hasDoc()) return;
     try {
       localStorage.setItem(viewStoreKey(), JSON.stringify({ v: 1, scale: view.scale, tx: view.tx, ty: view.ty, savedAt: Date.now() }));
     } catch (e) {}
   }
   function saveViewSoon() {
-    if (!pdfName || !pageW || !pdfJsDoc) return;
+    if (!pdfName || !pageW || !hasDoc()) return;
     viewDirty = true;
     clearTimeout(viewSaveTimer);
     viewSaveTimer = setTimeout(function () {
@@ -900,6 +951,7 @@
   function onViewChanged() {
     // v10: 팬/줌이 바뀔 때마다 250ms 디바운스로 화면 위치 저장
     saveViewSoon();
+    if (isDxfMode()) return;   // v29: DXF 모드는 매 프레임 직접 그리므로 PDF 프레임 예약 불필요
     // 벡터 렌더러가 준비됐으면 매 프레임 직접 그리므로 PDF.js 프레임 예약이 필요 없다.
     if (vectorReady()) {
       if (detailTask) cancelDetailRender();
@@ -917,6 +969,7 @@
     requestSharpen();
   }
   function runSharpen() {
+    if (isDxfMode()) { draw(); return; }
     if (!pageProxy || !pageW || busyCount > 0) return;
     if (vectorReady()) { draw(); return; }
     // 손가락이 화면에 있는 동안에는 PDF 렌더를 시작하지 않는다.
@@ -1070,6 +1123,21 @@
     ctx.fillRect(0, 0, pw, ph);
 
     if (pageW > 0) {
+      if (isDxfMode()) {
+        // v29 DXF 모드: 흰 종이 위에 DXF 를 페이지 좌표(회전 포함)로 직접 그린다
+        lastDrawSource = 'dxf';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, pw, ph);
+        var c0 = toPage({ x: 0, y: 0 }), c1 = toPage({ x: W, y: 0 }), c2 = toPage({ x: 0, y: H }), c3 = toPage({ x: W, y: H });
+        var visPage = {
+          x0: Math.min(c0.x, c1.x, c2.x, c3.x), x1: Math.max(c0.x, c1.x, c2.x, c3.x),
+          y0: Math.min(c0.y, c1.y, c2.y, c3.y), y1: Math.max(c0.y, c1.y, c2.y, c3.y)
+        };
+        setPageTransform(ctx, d, W, H);
+        var tdx0 = performance.now();
+        lastDxfDraw = window.PDFMarkDXF.drawBase(ctx, visPage, view);
+        lastDxfDraw.ms = Math.round((performance.now() - tdx0) * 100) / 100;
+      } else {
       var px = view.tx * d, py = view.ty * d, pwPx = pageW * view.scale * d, phPx = pageH * view.scale * d;
       ctx.save();
       ctx.beginPath();
@@ -1114,9 +1182,10 @@
       }
       }
       ctx.restore();
+      }
 
       // 주석 (페이지 좌표계; 1 unit = 1 pt at scale 1)
-      ctx.setTransform(d * view.scale, 0, 0, d * view.scale, d * view.tx, d * view.ty);
+      setPageTransform(ctx, d, W, H);
       for (var k = 0; k < annotations.length; k++) {
         var a = annotations[k];
         if (a.page === pageNum) drawAnnotation(ctx, a);
@@ -1137,6 +1206,8 @@
         var va = findAnnByUid(vertexEdit.uid);
         if (va && va.page === pageNum) drawVertexHandles(ctx, va);
       }
+      // v29: DXF 모드 GPS '내 위치' 파란 점 + 나침반 부채꼴 (페이지 좌표계)
+      if (isDxfMode()) window.PDFMarkDXF.drawGps(ctx, view);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
 
       if (rotating) drawRotateGuide(ctx, d);
@@ -1354,7 +1425,8 @@
   function drawRotateGuide(ctx, d) {
     var ann = rotating ? findAnnByUid(rotating.uid) : null;
     if (!ann) return;
-    var cxp = view.tx + ann.cx * view.scale, cyp = view.ty + ann.cy * view.scale;
+    var rc = pageToCss(ann.cx, ann.cy);
+    var cxp = rc.x, cyp = rc.y;
     var halfW = 84.044 * (ann.size / 100) * view.scale;
     var halfH = 19.32 * (ann.size / 100) * view.scale;
     var R = Math.max(58, Math.max(halfW, halfH) * 0.78 + 28);
@@ -1454,7 +1526,10 @@
   fileInput.addEventListener('change', function () {
     var f = fileInput.files && fileInput.files[0];
     fileInput.value = '';
-    if (f) loadPdfFile(f);
+    if (!f) return;
+    // v29: .dxf 는 DXF 모드로 자동 전환, .pdf 는 기존 PDF 모드 그대로
+    if (/\.dxf$/i.test(f.name || '')) loadDxfFile(f);
+    else loadPdfFile(f);
   });
 
   function loadPdfFile(file) {
@@ -1472,8 +1547,87 @@
     reader.readAsArrayBuffer(file);
   }
 
+  // ── v29: DXF 모드 열기 ───────────────────────────────────────────────
+  function loadDxfFile(file) {
+    setBusy(true, 'DXF 여는 중…');
+    var reader = new FileReader();
+    reader.onload = function () {
+      var bytes = new Uint8Array(reader.result);
+      openDxfBytes(bytes, file.name, file.size);
+    };
+    reader.onerror = function () { setBusy(false); showInfo('열 수 없어요', '파일을 읽지 못했어요.'); };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function resetDocState() {
+    wl = null;
+    loadWorklog();
+    if (worklogOpen) renderWorklog();
+    annotations = []; history = []; redoStack = []; draftPoly = null; activeDraw = null; single = null; gesture = null; rotating = null;
+    vertexEdit = null; cancelLongPress();
+    numbering = { base: null, lastPlaced: null };
+    lastStampedSymbolId = null; pendingDup = null;
+    pendingNumberPlace = null; cancelNumberJump(); searchPulse = null;
+    updateNumberBadge(); updateRotateHint(); updateUndoBtn(); updatePolyBar(); updateVertexBar();
+    pageProxy = null; pageW = 0; pageH = 0; fitted = false;
+    baseCache = {}; mipCache = {}; baseLayer = null; sharpFrame = null;
+    cancelDetailRender(); baseTaskToken++;
+    resetVector();
+    resetAddrTextCaches();
+    if (baseTask) { try { baseTask.cancel(); } catch (e) {} baseTask = null; }
+  }
+
+  function openDxfBytes(bytes, name, size, persist) {
+    if (pdfJsDoc) { try { pdfJsDoc.destroy(); } catch (e) {} }
+    if (window.PDFMarkDXF) { try { window.PDFMarkDXF.deactivate(); } catch (e) {} }
+    pdfJsDoc = null; pdfBytes = null;
+    docMode = 'dxf';
+    dxfBytes = bytes;
+    pdfName = name || 'drawing.dxf';
+    pdfSize = size || bytes.length;
+    resetDocState();
+    view.rot = 0;
+    // setBusy(true) 는 호출한 쪽(loadDxfFile / restoreLastPdf)이 이미 걸었다 — 중복으로 걸지 않는다
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        try {
+          if (!window.PDFMarkDXF) throw new Error('DXF 엔진을 불러오지 못했어요');
+          var stats = window.PDFMarkDXF.parseAndIndex(bytes);
+          pageW = stats.pageW; pageH = stats.pageH; numPages = 1; pageNum = 1;
+          pageSelect.innerHTML = ''; pageSelect.hidden = true;
+          emptyState.hidden = true; saveBtn.disabled = false;
+          toolbar.classList.remove('disabled');
+          // 도엽(도곽) 박스·도로명 주소 — DXF TEXT/MTEXT 에서 직접 검색한 것
+          sheetBoxes = window.PDFMarkDXF.getSheetBoxes(); sheetScanDone = true;
+          addrIndexByPage[1] = { page: 1, status: 'ready', addresses: window.PDFMarkDXF.getAddresses(), waiters: [] };
+          window.PDFMarkDXF.activate();
+          fitView();
+          restoreViewState();
+          restoreAutosave();
+          setBusy(false);
+          draw();
+          updateFindBtn();
+          toast(pdfName + ' 열었어요');
+          if (persist !== false) idbSavePdf(bytes, pdfName, pdfSize, 'dxf');
+          resolve(true);
+        } catch (err) {
+          console.error(err);
+          docMode = 'pdf'; dxfBytes = null;
+          try { window.PDFMarkDXF.deactivate(); } catch (e) {}
+          setBusy(false);
+          showInfo('열 수 없어요', '이 DXF를 열지 못했어요: ' + (err && err.message ? err.message : err));
+          resolve(false);
+        }
+      }, 40);
+    });
+  }
+
   function openPdfBytes(bytes, name, size, persist) {
     if (pdfJsDoc) { try { pdfJsDoc.destroy(); } catch (e) {} }
+    if (docMode === 'dxf') {
+      docMode = 'pdf'; dxfBytes = null; view.rot = 0;
+      try { if (window.PDFMarkDXF) window.PDFMarkDXF.deactivate(); } catch (e) {}
+    }
     pdfBytes = bytes;
     pdfName = name || 'drawing.pdf';
     pdfSize = size || bytes.length;
@@ -1517,7 +1671,7 @@
       sharpenNow();
       updateFindBtn();
       toast(pdfName + ' 열었어요');
-      if (persist !== false) idbSavePdf(bytes, pdfName, pdfSize);
+      if (persist !== false) idbSavePdf(bytes, pdfName, pdfSize, 'pdf');
     });
   }
 
@@ -1599,13 +1753,13 @@
         a.color = kindColor(a.kind);
       } else if (a.type === 'symbol') {
         if (a.rot == null) a.rot = 0;
-        a.size = SYMBOL_SIZE;
+        a.size = curSymbolSize();
         a.color = SYMBOL_COLOR;
       } else if (a.type === 'text') {
-        a.size = TEXT_STYLE.size;
+        a.size = curTextSize();
         a.color = TEXT_STYLE.color;
       } else if (a.type === 'number') {
-        a.size = NUMBER_STYLE.size;
+        a.size = curNumberSize();
         a.color = NUMBER_STYLE.color;
       }
     }
@@ -1820,7 +1974,7 @@
   }
   function updateRotateHint() { rotateHint.hidden = !rotating; }
   function updatePenMenu() {
-    penMenu.hidden = !(tool === 'pen' && !!pdfJsDoc);
+    penMenu.hidden = !(tool === 'pen' && hasDoc());
     penOpts.forEach(function (b) { b.classList.toggle('on', b.dataset.pen === penMode); });
   }
 
@@ -1839,7 +1993,7 @@
     Array.prototype.forEach.call(document.querySelectorAll('#toolbar .tool'), function (b) {
       b.classList.toggle('active', b.dataset.tool === name);
     });
-    symbolTray.hidden = !(name === 'symbol' && !!pdfJsDoc);
+    symbolTray.hidden = !(name === 'symbol' && hasDoc());
     stage.classList.toggle('pen-active', name === 'pen');
     updatePenMenu();
     updatePolyBar();
@@ -1847,7 +2001,7 @@
   }
   Array.prototype.forEach.call(document.querySelectorAll('#toolbar .tool'), function (b) {
     b.addEventListener('click', function () {
-      if (!pdfJsDoc) return;
+      if (!hasDoc()) return;
       var name = b.dataset.tool;
       if (name === 'numbering') {
         if (tool === 'numbering') {
@@ -2096,7 +2250,7 @@
     var sheetLabel = sheetLabelAt(p.x, p.y);
     var ann = {
       type: 'number', uid: uid(), page: pageNum, x: p.x, y: p.y,
-      text: text, num: n, size: NUMBER_STYLE.size, color: NUMBER_STYLE.color
+      text: text, num: n, size: curNumberSize(), color: NUMBER_STYLE.color
     };
     if (sheetLabel) ann.sheetLabel = sheetLabel;   // v8: 도곽박스 라벨 → 작업일보 도엽번호 자동
     annotations.push(ann);
@@ -2202,7 +2356,7 @@
   function updateFindBtn() {
     if (!findBtn) return;
     var pinLocked = pinLock && !pinLock.hidden;
-    findBtn.hidden = !(pdfJsDoc && pageW && !worklogOpen && !pinLocked && !anyModalOpen());
+    findBtn.hidden = !(hasDoc() && pageW && !worklogOpen && !pinLocked && !anyModalOpen());
   }
   function modalClickAllowed(el) {
     if (!el || el.hidden) return false;
@@ -2382,7 +2536,7 @@
   function surveyTextRingRadius(textAnn) {
     var sc = view.scale || 1;
     var ref = surveyOwnerNumberAnn(textAnn);
-    var box = ref ? getNumberBox(ref) : measureText('HT-000', NUMBER_STYLE.size);
+    var box = ref ? getNumberBox(ref) : measureText('HT-000', curNumberSize());
     return DONE_TEXT_RING_RATIO * jumpHighlightRadius(box, sc);
   }
   function drawDoneRing(ctx, cx, cy, r, sc) {
@@ -2453,7 +2607,7 @@
     pushHistory();
     annotations.push({
       type: 'text', uid: uid(), page: pageNum, x: pendingText.x, y: pendingText.y,
-      text: text, size: TEXT_STYLE.size, bg: !!bg, color: TEXT_STYLE.color,
+      text: text, size: curTextSize(), bg: !!bg, color: TEXT_STYLE.color,
       ownerNum: numbering.lastPlaced != null ? numbering.lastPlaced : null   // v9: 이 글자가 속한 세대 넘버링
     });
     // 글자 중앙 중심 좌표 그대로 저장 (x, y)
@@ -2491,7 +2645,7 @@
     pushHistory();
     annotations.push({
       type: 'text', uid: uid(), page: pageNum, x: p.x, y: p.y,
-      text: pendingTextChoice.text, size: TEXT_STYLE.size, bg: !!pendingTextChoice.bg, color: TEXT_STYLE.color,
+      text: pendingTextChoice.text, size: curTextSize(), bg: !!pendingTextChoice.bg, color: TEXT_STYLE.color,
       ownerNum: numbering.lastPlaced != null ? numbering.lastPlaced : null
     });
     commit();
@@ -2550,8 +2704,9 @@
 
   // ── 저장 선택 모달 ─────────────────────────────────────────────────────
   saveBtn.addEventListener('click', function () {
-    if (!pdfJsDoc) return;
+    if (!hasDoc()) return;
     clearPointers();
+    syncSaveModalMode();
     markModalOpen(saveModal);
   });
   saveCancel.addEventListener('click', function () { markModalClosed(saveModal); });
@@ -3643,7 +3798,7 @@
     pushHistory();
     var ann = {
       type: 'symbol', uid: uid(), sym: sym.id, page: pageNum,
-      cx: p.x, cy: p.y, size: SYMBOL_SIZE, color: SYMBOL_COLOR,
+      cx: p.x, cy: p.y, size: curSymbolSize(), color: SYMBOL_COLOR,
       ownerNum: numbering.lastPlaced != null ? numbering.lastPlaced : null   // v9: 이 심볼이 속한 세대 넘버링
     };
     if (sym.id === 'gate') ann.rot = 0;
@@ -3791,8 +3946,9 @@
     var ns = clamp(g.startView.scale * (d / g.startDist), minScale(), maxScale());
     var k = ns / g.startView.scale;
     view.scale = ns;
-    view.tx = mid.x - (g.startMid.x - g.startView.tx) * k;
-    view.ty = mid.y - (g.startMid.y - g.startView.ty) * k;
+    var um = cssUnrotate(mid.x, mid.y), us = cssUnrotate(g.startMid.x, g.startMid.y);
+    view.tx = um.x - (us.x - g.startView.tx) * k;
+    view.ty = um.y - (us.y - g.startView.ty) * k;
     clampView();
     if (draftPoly) draftPoly.hover = toPage(mid);
     draw();
@@ -3947,8 +4103,7 @@
     if (!single) return;
     var s = single;
     if (s.mode === 'pan') {
-      view.tx += pos.x - s.last.x;
-      view.ty += pos.y - s.last.y;
+      panBy(pos.x - s.last.x, pos.y - s.last.y);
       s.last = pos;
       clampView();
       if (draftPoly && isPolyTool()) draftPoly.hover = toPage(pos);
@@ -3961,7 +4116,7 @@
       if (dist(pos, s.startPos) > DRAG_HOLD_TOL) {
         if (s.timer) { clearTimeout(s.timer); s.timer = null; }
         var hdx = pos.x - s.startPos.x, hdy = pos.y - s.startPos.y;
-        view.tx += hdx; view.ty += hdy;
+        panBy(hdx, hdy);
         clampView();
         single = { mode: 'pan', last: pos };
         draw();
@@ -3974,7 +4129,7 @@
       var pendingTol = longPress ? LONG_PRESS_MOVE_TOL : 6;
       if (dist(pos, s.startPos) > pendingTol) {
         var dx = pos.x - s.startPos.x, dy = pos.y - s.startPos.y;
-        view.tx += dx; view.ty += dy;
+        panBy(dx, dy);
         clampView();
         single = { mode: 'pan', last: pos };
         draw();
@@ -4096,7 +4251,7 @@
   }
 
   function onDown(e) {
-    if (!pdfJsDoc || busyCount > 0) return;
+    if (!hasDoc() || busyCount > 0) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (searchJumpAnim) cancelNumberJump();   // v21: 이동 중 손가락이 닿으면 애니메이션 중단
     if (e.cancelable) e.preventDefault();
@@ -4112,7 +4267,7 @@
     }
   }
   function onMove(e) {
-    if (!pdfJsDoc) return;
+    if (!hasDoc()) return;
     var pos = localXY(e);
     if (!pointers.has(e.pointerId)) {
       if (e.pointerType === 'mouse' && draftPoly && isPolyTool()) {
@@ -4174,7 +4329,7 @@
     }
   });
   canvas.addEventListener('pointerleave', function (e) {
-    if (pdfJsDoc && e.pointerType === 'mouse' && pointers.size === 0 && draftPoly && draftPoly.hover) {
+    if (hasDoc() && e.pointerType === 'mouse' && pointers.size === 0 && draftPoly && draftPoly.hover) {
       draftPoly.hover = null;
       draw();
     }
@@ -4182,7 +4337,7 @@
   canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 
   canvas.addEventListener('wheel', function (e) {
-    if (!pdfJsDoc) return;
+    if (!hasDoc()) return;
     e.preventDefault();
     var pos = localXY(e);
     var factor = Math.exp(-e.deltaY * 0.0016);
@@ -4246,7 +4401,7 @@
   //   예) 20261225_2300_zam_도면명.dxf · 비우면 v25와 100% 동일
   //  · 도면명(pdfBaseName): pdfName 에서 .pdf 제거 + 파일명 금지문자 치환 + 공백만 정리(긴 접미사는 그대로 둔다)
   function pdfBaseName() {
-    var n = String(pdfName || 'drawing').replace(/\.pdf$/i, '');
+    var n = String(pdfName || 'drawing').replace(/\.(pdf|dxf)$/i, '');
     n = n.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, ' ').trim();
     return n || 'drawing';
   }
@@ -4254,12 +4409,30 @@
     var t = ts || timestampName();
     var b = pdfBaseName();
     var w = workerName ? workerName + '_' : '';
+    var sfx = docMode === 'dxf' ? '_수정본' : '';   // v29: DXF 모드는 원본에 마킹을 합친 수정본 DXF
     return {
-      dxf: t + '_' + w + b + '.dxf',
+      dxf: t + '_' + w + b + sfx + '.dxf',
       csv: t + '_' + w + b + '_작업일보.csv',
       json: t + '_' + w + b + '_복원백업.json',
       pdf: t + '_' + w + b + '_마킹.pdf'
     };
+  }
+  // v29: DXF 모드 [저장] 모달 — PDF 전용 문구가 혼동되지 않게 DXF 안내로 바꾼다
+  function syncSaveModalMode() {
+    var isD = docMode === 'dxf';
+    var strong = saveAllBtn.querySelector('strong'), sub = saveAllBtn.querySelector('span');
+    var note = document.getElementById('saveDxfNote');
+    if (isD) {
+      if (strong) strong.textContent = '전체 저장 · 백업';
+      if (sub) sub.textContent = '원본 DXF에 마킹을 합친 수정본 DXF · 작업일보 CSV · 복원용 JSON 3종';
+      savePdfBtn.hidden = true;
+      if (note) note.hidden = false;
+    } else {
+      if (strong) strong.textContent = '전체 저장 · 백업';
+      if (sub) sub.textContent = 'DXF · CSV · 복원용 JSON 3종 한 번에 저장';
+      savePdfBtn.hidden = false;
+      if (note) note.hidden = true;
+    }
   }
   // v25: 100% 무손실 복원용 백업 JSON (스키마 고정) — v26: workerName 추가
   function buildBackupData() {
@@ -4287,23 +4460,52 @@
     };
   }
   // v25: [전체 저장 · 백업] — DXF + 작업일보 CSV + 복원용 .json 3종을 한 번에 폰 Download로 저장
+  // v29: DXF 모드에서는 원본 DXF 바이트에 _HT_* 마킹을 합친 '_수정본.dxf' (cp949 등 원본 인코딩 유지)를 저장
+  function bytesToBase64(u8) {
+    var CH = 0x8000, parts = [];
+    for (var i = 0; i < u8.length; i += CH) {
+      parts.push(String.fromCharCode.apply(null, u8.subarray(i, i + CH)));
+    }
+    return btoa(parts.join(''));
+  }
+  function buildDxfModeExport() {
+    return window.PDFMarkDXF.buildModifiedDXF({
+      annotations: annotations,
+      symbols: Symbols,
+      lineStyles: LINE_STYLES,
+      numberLayer: NUMBER_STYLE.layer, numberColor: NUMBER_STYLE.trueColor, numberAci: NUMBER_STYLE.aci,
+      textLayer: TEXT_STYLE.layer, textColor: TEXT_STYLE.trueColor, textAci: TEXT_STYLE.aci,
+      effectivePts: effectivePts
+    });
+  }
   function exportAllAndAskBackup() {
-    if (!pdfJsDoc) return;
+    if (!hasDoc()) return;
     try {
       var ts = timestampName();
       var names = exportFileNames(ts);
-      var dxf = buildDXF();
+      var dxf = null, dxfBytes = null, merged = null;
+      if (docMode === 'dxf') {
+        merged = buildDxfModeExport();
+        dxfBytes = merged.bytes;
+      } else {
+        dxf = buildDXF();
+      }
       var csv = '\ufeff' + buildWorklogCsv();
       var backup = buildBackupData();
       var jsonText = JSON.stringify(backup, null, 2);
-      downloadBlob(new Blob([dxf], { type: 'application/dxf' }), names.dxf);
+      var dxfBlob = dxfBytes ? new Blob([dxfBytes], { type: 'application/dxf' }) : new Blob([dxf], { type: 'application/dxf' });
+      downloadBlob(dxfBlob, names.dxf);
       downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), names.csv);
       downloadBlob(new Blob([jsonText], { type: 'application/json;charset=utf-8' }), names.json);
       toast('전체 저장 완료 (DXF · CSV · 복원백업)');
+      // DXF 모드 원본은 cp949 등 ASCII 가 아닌 바이트가 있어 base64(isBase64:true) 로 올린다
+      var dxfFilePayload = dxfBytes
+        ? { name: names.dxf, mimeType: 'application/dxf', content: bytesToBase64(dxfBytes), isBase64: true }
+        : { name: names.dxf, mimeType: 'application/dxf', content: dxf, isBase64: false };
       var drivePayload = {
         projectName: pdfBaseName(),
         files: [
-          { name: names.dxf, mimeType: 'application/dxf', content: dxf, isBase64: false },
+          dxfFilePayload,
           { name: names.csv, mimeType: 'text/csv;charset=utf-8', content: csv, isBase64: false },
           { name: names.json, mimeType: 'application/json;charset=utf-8', content: jsonText, isBase64: false }
         ]
@@ -4780,7 +4982,12 @@
     if (!isFinite(v) || v < 0) return WL_ADDR_RADIUS_MM_DEFAULT;
     return v;
   }
-  function wlAddrRadiusPt() { return wlAddrRadiusMm() * MM_TO_PT; }
+  function wlAddrRadiusPt() {
+    var mm = wlAddrRadiusMm();
+    // v29: DXF 모드는 페이지 단위가 실척(DXF unit) — 종이 mm 기준을 같은 실척 반경으로 환산
+    if (docMode === 'dxf') return mm * MM_TO_PT / CAD_PER_PT;
+    return mm * MM_TO_PT;
+  }
   function wlNewCol() {
     return {
       serial: '', area: '', district: '', mapNo: '', roadAddr: '', inspector: '',
@@ -6247,7 +6454,7 @@
     cancelWlCopy();
     if (open) {
       worklogView.hidden = false;
-      worklogBtnLabel.textContent = 'PDF';
+      worklogBtnLabel.textContent = docMode === 'dxf' ? '도면' : 'PDF';
       worklogBtn.classList.add('on');
       var target = wlLinkNumbering();
       wlAutoFillAll();
@@ -6277,7 +6484,7 @@
   if (window.ResizeObserver) {
     new ResizeObserver(function () {
       positionTrayPopup();   // v22
-      if (!pdfJsDoc) { draw(); return; }
+      if (!hasDoc()) { draw(); return; }
       if (!fitted) fitView();
       clampView();
       draw();
@@ -6287,7 +6494,7 @@
   } else {
     window.addEventListener('resize', function () {
       positionTrayPopup();   // v22
-      if (pdfJsDoc) { clampView(); draw(); scheduleSharpen(SHARPEN_DELAY); }
+      if (hasDoc()) { clampView(); draw(); scheduleSharpen(SHARPEN_DELAY); }
     });
   }
 
@@ -6316,13 +6523,13 @@
       });
     }).catch(function () { return null; });
   }
-  function idbSavePdf(bytes, name, size) {
+  function idbSavePdf(bytes, name, size, kind) {
     return idbOpen().then(function (db) {
       return new Promise(function (resolve) {
         try {
           var buf = bytes.buffer ? bytes.buffer.slice(bytes.byteOffset || 0, (bytes.byteOffset || 0) + bytes.byteLength) : bytes;
           var tx = db.transaction(IDB_STORE, 'readwrite');
-          tx.objectStore(IDB_STORE).put({ name: name, size: size || bytes.length, bytes: buf, savedAt: Date.now() }, IDB_KEY);
+          tx.objectStore(IDB_STORE).put({ name: name, size: size || bytes.length, kind: kind || 'pdf', bytes: buf, savedAt: Date.now() }, IDB_KEY);
           tx.oncomplete = function () { resolve(true); };
           tx.onerror = function () { console.warn('IndexedDB 저장 실패(용량 등)', tx.error); resolve(false); };
           tx.onabort = function () { console.warn('IndexedDB 저장 중단(용량 등)', tx.error); resolve(false); };
@@ -6350,10 +6557,14 @@
       var bytes = (rec.bytes instanceof Uint8Array) ? rec.bytes : new Uint8Array(rec.bytes);
       if (!bytes.length) { lastPdfRestoring = false; return false; }
       setBusy(true, '최근 도면 여는 중…');
-      return openPdfBytes(bytes, rec.name || 'drawing.pdf', rec.size || bytes.length, false)
+      var isDxf = (rec.kind === 'dxf') || (rec.kind == null && /\.dxf$/i.test(String(rec.name || '')));
+      var opening = isDxf
+        ? openDxfBytes(bytes, rec.name || 'drawing.dxf', rec.size || bytes.length, false)
+        : openPdfBytes(bytes, rec.name || 'drawing.pdf', rec.size || bytes.length, false);
+      return opening
         .then(function () { lastPdfRestoring = false; return true; })
         .catch(function (err) {
-          console.warn('저장된 PDF 열기 실패', err);
+          console.warn('저장된 도면 열기 실패', err);
           lastPdfRestoring = false;
           setBusy(false);
           toast('저장된 도면을 열지 못했어요');
@@ -6556,7 +6767,7 @@
     if (searchGo) searchGo.disabled = !searchSelUid;
   }
   function openSearchModal() {
-    if (!pdfJsDoc || !searchModal) return;
+    if (!hasDoc() || !searchModal) return;
     clearPointers();
     searchInput.value = '';
     searchSelUid = null;
@@ -6602,9 +6813,9 @@
     return true;
   }
   function searchTargetScale() {
-    var floor = SEARCH_READABLE_TEXT_PX / NUMBER_STYLE.size;
+    var floor = SEARCH_READABLE_TEXT_PX / curNumberSize();
     if (view.scale >= floor) return view.scale;   // 이미 읽을 만큼 확대돼 있으면 배율은 그대로 둔다
-    return clamp(SEARCH_COMFORT_TEXT_PX / NUMBER_STYLE.size, minScale(), maxScale());
+    return clamp(SEARCH_COMFORT_TEXT_PX / curNumberSize(), minScale(), maxScale());
   }
   function jumpToNumberAnn(a) {
     if (!a) return;
@@ -6636,7 +6847,7 @@
     searchJumpAnim = anim;
     function step(now) {
       if (searchJumpAnim !== anim) return;
-      var p = Math.min(1, (now - t0) / SEARCH_JUMP_MS);
+      var p = Math.min(1, Math.max(0, (now - t0) / SEARCH_JUMP_MS));   // v29: rAF 타임스탬프가 t0 보다 살짝 먼저일 수 있어 p<0 → 음수 배율 방지
       var e = 1 - Math.pow(1 - p, 3);
       view.scale = from.scale + (sc - from.scale) * e;
       view.tx = from.tx + (toTx - from.tx) * e;
@@ -6944,6 +7155,13 @@
   loadDoneHighlight(); // v27: 조사완료 빨간 원 상태 복원
   buildTray();
   buildTextPresets();
+  if (window.PDFMarkDXF) window.PDFMarkDXF.init({
+    requestDraw: function () { draw(); },
+    getView: function () { return view; },
+    setRotation: function (r) { view.rot = r || 0; clampView(); draw(); saveViewSoon(); },
+    toast: function (m) { toast(m); },
+    getCssSize: function () { return cssSize(); }
+  });
   stage.dataset.tool = 'numbering';
   toolbar.classList.add('disabled');
   updatePenMenu();
@@ -6962,7 +7180,12 @@
   // (테스트/디버그용) 내부 상태 읽기 전용 노출
   window.__pdfmark = {
     getAnnotations: function () { return JSON.parse(JSON.stringify(annotations)); },
-    getView: function () { return { pageW: pageW, pageH: pageH, pageNum: pageNum, scale: view.scale, tx: view.tx, ty: view.ty }; },
+    getView: function () { return { pageW: pageW, pageH: pageH, pageNum: pageNum, scale: view.scale, tx: view.tx, ty: view.ty, rot: view.rot || 0 }; },
+    getDocMode: function () { return docMode; },
+    _searchTargetScale: function () { return searchTargetScale(); },
+    getDxfState: function () { return (window.PDFMarkDXF && window.PDFMarkDXF.getState) ? window.PDFMarkDXF.getState() : null; },
+    getDxfDraw: function () { return lastDxfDraw ? JSON.parse(JSON.stringify(lastDxfDraw)) : null; },
+    getCurrentSizes: function () { return { symbol: curSymbolSize(), number: curNumberSize(), text: curTextSize(), lineWidth: linePtWidth('link'), newWidth: linePtWidth('new-poly') }; },
     getTool: function () { return tool; },
     getDraft: function () { return draftPoly ? JSON.parse(JSON.stringify(draftPoly)) : null; },
     getState: function () {
