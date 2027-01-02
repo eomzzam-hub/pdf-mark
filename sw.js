@@ -1,5 +1,5 @@
 /* sw.js — 오프라인 캐시 (앱 껍데기 + 번들 라이브러리) */
-var CACHE = 'pdf-markup-v31';
+var CACHE = 'pdf-markup-v31.1';
 var ASSETS = [
   './',
   './index.html',
@@ -16,7 +16,8 @@ var ASSETS = [
   './lib/pdf.worker.min.js',
   './lib/pdf-lib.min.js',
   './icon-192.png',
-  './icon-512.png'
+  './icon-512.png',
+  './icon-maskable-512.png'
 ];
 
 self.addEventListener('install', function (e) {
