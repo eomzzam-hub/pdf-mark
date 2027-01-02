@@ -1,4 +1,12 @@
-# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v31
+# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v31.1
+
+## v31.1 변경
+
+- **홈 화면 아이콘 maskable 분리 (`icon-maskable-512.png`)**: v31의 `icon-512.png`(금테가 가장자리에 꽉 찬 아이콘)을 `purpose: "maskable"`로 그대로 쓰면 안드로이드 둥근 사각형 마스크에서 금테가 잘려 PipeOne S·M보다 크게 보이던 문제를 고쳤습니다.
+  - `icon-maskable-512.png` = `downloads/pipeone_icon_K.png`(512 RGBA)를 **LANCZOS로 410×410(80.1%) 축소 후 흰색 `#FFFFFF` 512×512 중앙 배치(offset 51,51)** — PipeOne S(`smoke-survey`)·M(`manhole-survey`)의 maskable 아이콘과 같은 방법이며, 금테 bbox가 3종 모두 `x·y 82..430`(349px), 금테 반지름 159.3~173.8px로 1px 이내 일치합니다.
+  - `manifest.json`: maskable 항목 `src` → `./icon-maskable-512.png`, `background_color` → `#FFFFFF` (S·M과 동일). `purpose: "any"`의 `icon-512.png`·`icon-192.png`는 S·M과 여백 비율이 이미 같아 그대로 둡니다.
+  - `sw.js` 캐시 이름 `pdf-markup-v31.1`, `ASSETS`에 `./icon-maskable-512.png` 추가, `index.html`의 `manifest.json?v=31.1`만 갱신(`?v=31` 자산은 그대로).
+- 비교 이미지: `downloads/pipeone_kms_maskable_check.png` (S·M·K 원본/둥근사각 마스크/원 마스크 나란히).
 
 ## v31 변경
 
@@ -262,9 +270,9 @@
 
 ## GitHub Pages에 올리기 / 홈 화면에 추가
 
-1. 저장소 루트에 배포 파일을 둡니다: `index.html`, `styles.css`, `app.js`, `vector.js`, `symbols.js`, `dxf-io.js`, `geo.js`, `dxf-mode.js`, `sw.js`, `manifest.json`, `README.md`, `icon-192.png`, `icon-512.png`, `assets/pipeone_wordmark_K.png`, `lib/` 3개. (`tests/`는 올리지 않습니다)
+1. 저장소 루트에 배포 파일을 둡니다: `index.html`, `styles.css`, `app.js`, `vector.js`, `symbols.js`, `dxf-io.js`, `geo.js`, `dxf-mode.js`, `sw.js`, `manifest.json`, `README.md`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `assets/pipeone_wordmark_K.png`, `lib/` 3개. (`tests/`는 올리지 않습니다)
 2. **Settings → Pages** → Deploy from a branch → `main` / `(root)`.
-3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v31`).
+3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v31.1`).
 
 ## 참고
 
