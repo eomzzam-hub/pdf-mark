@@ -1,4 +1,11 @@
-# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v31.1
+# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v31.2
+
+## v31.2 변경
+
+- **2줄 GPS 바를 송연조사(PipeOne S) `#geoBar` 실측 규격과 통일**: `[내 위치]`·`[북쪽 위]` pill 버튼 = 높이 34px · 패딩 `0 12px` · 둥글기 17px · 12.5px/800 · 테두리 `rgba(26,23,36,.10)` · 그림자 `0 2px 8px rgba(26,23,36,.12)`, `[N]` 나침반 = 30×30(기존 22px) · 12px/900 `#E11D48`, `[중부원점]` 드롭다운 = `flex: 0 1 122px; min-width: 0; max-width: 122px; height: 34px; border-radius: 17px; font-size: 11.5px; font-weight: 800; text-overflow: ellipsis`, 버튼 간격 `gap: 5px`.
+- **우측 `[저장]`·`[↶]` 높이 34px 통일** — 기존 2×2 칼각 정렬(`[열기]↔[저장]`, `[설정]↔[↶]` x·폭 오차 1px 이내)은 그대로 보존합니다.
+- **`[중부원점]` ↔ `[저장]` 사이 여유 공간은 비워 둠**(`#subbar .subbar-right { margin-left: auto; }`, 나중에 버튼 추가용). 390px·360px에서는 `flex: 0 1 122px; min-width: 0` 덕분에 좌표계가 110.72px·84.72px로 줄어 겹침 0(여백 4px), 430px에서는 122px 만렙 + 여백 27.41px.
+- **캐시 갱신**: `sw.js` 캐시 이름 `pdf-markup-v31.2`, `index.html`의 `styles.css?v=31.2`만 갱신(v31.1의 `manifest.json?v=31.1`·`icon-maskable-512.png`·다른 `?v=31` 자산 변경은 그대로 유지).
 
 ## v31.1 변경
 
@@ -272,7 +279,7 @@
 
 1. 저장소 루트에 배포 파일을 둡니다: `index.html`, `styles.css`, `app.js`, `vector.js`, `symbols.js`, `dxf-io.js`, `geo.js`, `dxf-mode.js`, `sw.js`, `manifest.json`, `README.md`, `icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `assets/pipeone_wordmark_K.png`, `lib/` 3개. (`tests/`는 올리지 않습니다)
 2. **Settings → Pages** → Deploy from a branch → `main` / `(root)`.
-3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v31.1`).
+3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v31.2`).
 
 ## 참고
 
