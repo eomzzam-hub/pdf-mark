@@ -9,10 +9,10 @@
 <meta name="apple-mobile-web-app-title" content="배수설비">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>배수설비</title>
-<link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon-192.png">
-<link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="styles.css?v=30">
+<link rel="manifest" href="manifest.json?v=31">
+<link rel="icon" type="image/png" href="icon-192.png?v=31">
+<link rel="apple-touch-icon" href="icon-192.png?v=31">
+<link rel="stylesheet" href="styles.css?v=31">
 </head>
 <body>
 <div id="app">
@@ -28,33 +28,20 @@
     </div>
   </div>
 
-  <!-- ■ 상단 바 (v14: 3열 — 좌 [열기] | 가운데 [자동][작업일보][사진] | 우 [↩][↪][저장]) -->
+  <!-- ■ 상단 1줄 (v31: 흰색 브랜드 바 — [PipeOne K 배수설비] [작업일보] [사진] | [열기(폴더)] [설정(톱니)]) -->
   <header id="topbar">
-    <div class="tb-group tb-left">
-      <label class="tbtn accent open-label" id="openLabel">
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
-        <span>열기</span>
-        <input type="file" id="fileInput" accept="application/pdf,.pdf,.dxf,application/dxf" hidden>
-      </label>
-      <select id="pageSelect" aria-label="페이지" hidden></select>
+    <div class="brand-wrap">
+      <img class="brand-logo" id="brandLogo" src="assets/pipeone_wordmark_K.png" alt="PipeOne K 배수설비">
     </div>
-    <div class="tb-center">
-      <button id="autoFillBtn" class="tbtn auto-fill-btn is-auto" type="button" title="자동 입력 ON (심볼 → 작업일보)" aria-label="자동/수동 자동입력 전환" aria-pressed="true"><span id="autoFillBtnLabel">자동</span></button>
-      <button id="worklogBtn" class="tbtn" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
-      <button id="photoBtn" class="tbtn" type="button" title="사진" aria-label="사진"><span>사진</span></button>
-    </div>
-    <div class="tb-group tb-right">
-      <button id="undoBtn" class="tbtn icon-only" type="button" title="되돌리기" aria-label="되돌리기" disabled>
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
-      </button>
-      <button id="redoBtn" class="tbtn icon-only" type="button" title="다시 실행" aria-label="다시 실행" disabled>
-        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="transform:scaleX(-1)"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
-      </button>
-      <button id="saveBtn" class="tbtn primary" type="button" disabled>
-        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
-        <span>저장</span>
-      </button>
-    </div>
+    <button id="worklogBtn" class="tbtn ktab" type="button" title="작업일보" aria-label="작업일보"><span id="worklogBtnLabel">작업일보</span></button>
+    <button id="photoBtn" class="tbtn ktab" type="button" title="사진" aria-label="사진"><span>사진</span></button>
+    <label class="kicon open-label" id="openLabel" title="도면 열기" aria-label="도면 열기">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/><path d="M3 10h18"/></svg>
+      <input type="file" id="fileInput" accept="application/pdf,.pdf,.dxf,application/dxf" hidden>
+    </label>
+    <button id="settingsBtn" class="kicon" type="button" title="설정" aria-label="설정">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 7.5l2.1 1.2M17.4 15.3l2.1 1.2M4.5 16.5l2.1-1.2M17.4 8.7l2.1-1.2M2.8 12h2.4M18.8 12h2.4"/></svg>
+    </button>
   </header>
 
   <!-- ■ 도면 영역 -->
@@ -67,21 +54,27 @@
       <label class="big-open-btn" for="fileInput">도면 열기</label>
     </div>
 
-    <!-- ■ v21: 도면 오른쪽 위 [찾기] (번호 검색 → 해당 번호로 바로 이동) -->
-    <button type="button" id="findBtn" class="find-btn" aria-label="번호 검색" title="번호 검색" hidden>
-      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-      <span>찾기</span>
-    </button>
-
-    <!-- ■ v29: DXF 모드 전용 — 오프라인 GPS 내 위치 · 나침반(도면 고정/내 방향) -->
-    <div id="dxfGpsWrap" hidden>
-      <div class="dxf-gps-btns">
-        <button type="button" id="btnGps" class="dxf-gps-btn" title="GPS 내 위치"><span>내 위치</span></button>
-        <button type="button" id="btnRotate" class="dxf-gps-btn rotate-btn" title="도면 고정 / 내 방향 회전"><span id="rotateLabel">북쪽 위</span></button>
-        <div id="northBadge" class="north-badge" aria-hidden="true">N</div>
-        <select id="dxfCrsSelect" class="dxf-crs-select" aria-label="좌표계"></select>
+    <!-- ■ v31: 2줄 도면 위 바 — 좌 [내 위치][북쪽 위][N][좌표계] / 우 [저장][↶] (열기·설정과 2×2 열 정렬) -->
+    <div id="subbar">
+      <!-- v29: DXF 모드 전용 — 오프라인 GPS 내 위치 · 나침반(도면 고정/내 방향) -->
+      <div id="dxfGpsWrap" hidden>
+        <div class="dxf-gps-btns">
+          <button type="button" id="btnGps" class="dxf-gps-btn" title="GPS 내 위치"><span>내 위치</span></button>
+          <button type="button" id="btnRotate" class="dxf-gps-btn rotate-btn" title="도면 고정 / 내 방향 회전"><span id="rotateLabel">북쪽 위</span></button>
+          <div id="northBadge" class="north-badge" aria-hidden="true">N</div>
+          <select id="dxfCrsSelect" class="dxf-crs-select" aria-label="좌표계"></select>
+        </div>
+        <div id="gpsChip" class="gps-chip hidden"><span class="dot"></span><span id="gpsText"></span></div>
       </div>
-      <div id="gpsChip" class="gps-chip hidden"><span class="dot"></span><span id="gpsText"></span></div>
+      <select id="pageSelect" aria-label="페이지" hidden></select>
+      <div class="subbar-right">
+        <button id="saveBtn" class="kicon save-btn" type="button" title="저장" aria-label="저장" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 19h16"/></svg>
+        </button>
+        <button id="undoBtn" class="kicon undo-btn" type="button" title="되돌리기" aria-label="되돌리기" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4 12l5 5"/><path d="M4 12h10a5 5 0 0 1 5 5v1"/></svg>
+        </button>
+      </div>
     </div>
 
     <div id="polyBar" hidden>
@@ -239,6 +232,11 @@
         <label>주소 검색 반경(mm)<input type="number" id="wlSetAddrRadius" inputmode="decimal" step="0.1" min="0" placeholder="2.5" autocomplete="off" spellcheck="false"></label>
         <label class="wl-set-wide">드라이브 백업 주소<input type="text" id="wlSetDriveUrl" class="wl-drive-url" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec"></label>
       </div>
+      <!-- v31: 상단에서 옮겨 온 [자동]/[수동] 토글 — ID·핸들러 그대로 -->
+      <div class="wl-set-autofill">
+        <div class="wl-set-autofill-txt"><strong>자동 입력</strong><span>심볼·글자 → 작업일보 자동 입력</span></div>
+        <button id="autoFillBtn" class="tbtn auto-fill-btn is-auto" type="button" title="자동 입력 ON (심볼 → 작업일보)" aria-label="자동/수동 자동입력 전환" aria-pressed="true"><span id="autoFillBtnLabel">자동</span></button>
+      </div>
       <p class="modal-help">한 번 입력하면 새로 추가하는 열에 자동으로 채워집니다. (열에서 직접 고치면 그 칸만 바뀝니다)<br>작업자: 파일 이름 앞(타임스탬프 뒤)과 드라이브 백업 폴더에만 쓰입니다 (조사자 HT는 그대로).<br>주소 검색 반경: 넘버링을 찍은 자리에서 이 거리 안의 도로명 주소를 자동 입력합니다 (기본 2.5mm).<br>드라이브 백업 주소: 저장 → 전체 저장 · 백업에서 [예]를 누르면 이 주소로 올립니다.</p>
       <button type="button" id="wlRestoreBtn" class="wl-restore-btn">백업 파일 복원 (.json)</button>
       <input type="file" id="wlRestoreInput" accept=".json,application/json" hidden>
@@ -275,12 +273,12 @@
         <section class="wl-help-sec">
           <h4>3. 도면 열기 및 기본 작업</h4>
           <ul>
-            <li>상단 <b>[열기]</b>(또는 첫 화면 <b>[도면 열기]</b>)로 도면을 엽니다. <b>.pdf</b>는 PDF 모드, <b>.dxf</b>는 DXF 모드로 자동으로 열립니다. 다음에 다시 열면 최근 도면과 작업 내용이 자동으로 복원됩니다.</li>
-            <li><b>DXF 모드</b>에서도 작업일보·사진·넘버링·찾기·자동/수동이 똑같이 동작합니다. 원본 <b>.dxf</b>를 다시 열면 어제 찍은 마킹·넘버링·작업일보·사진 장수가 그대로 복원됩니다.</li>
+            <li>상단 오른쪽 <b>[열기(폴더)]</b>(또는 첫 화면 <b>[도면 열기]</b>)로 도면을 엽니다. <b>.pdf</b>는 PDF 모드, <b>.dxf</b>는 DXF 모드로 자동으로 열립니다. 다음에 다시 열면 최근 도면과 작업 내용이 자동으로 복원됩니다.</li>
+            <li><b>DXF 모드</b>에서도 작업일보·사진·넘버링·자동/수동이 똑같이 동작합니다. 원본 <b>.dxf</b>를 다시 열면 어제 찍은 마킹·넘버링·작업일보·사진 장수가 그대로 복원됩니다.</li>
             <li>DXF 모드의 <b>[내 위치]</b>는 GPS 위치를 도면에 파란 점으로, 나침반 방위를 부채꼴로 표시합니다. <b>[북쪽 위] ↔ [내 방향]</b>으로 도면 회전을 바꿉니다(좌표계는 도면 범위에서 자동 추정, 필요하면 <b>N</b> 옆 좌표계 칸에서 변경).</li>
             <li><b>[넘버링]</b>을 누르고 첫 번호와 머리말(HT), 자릿수(백단위·천단위)를 정한 뒤 도면을 탭하면 HT-001, HT-002… 순서로 찍힙니다. 넘버링 탭을 한 번 더 누르면 다음 번호를 직접 바꿀 수 있습니다.</li>
-            <li>상단 가운데 <b>[자동]/[수동]</b> 버튼으로 심볼·글자 → 작업일보 자동 입력을 켜고 끕니다(평소에는 자동).</li>
-            <li>도면 오른쪽 위 <b>[찾기]</b>에 번호를 입력해 그 번호로 바로 이동하거나, 작업일보의 일련번호 칸을 <b>0.45초 꾹</b> 눌러 도면의 그 번호로 이동합니다.</li>
+            <li>상단 오른쪽 <b>[설정(톱니)]</b>을 열면 <b>[자동]/[수동]</b> 버튼으로 심볼·글자 → 작업일보 자동 입력을 켜고 끕니다(평소에는 자동).</li>
+            <li>작업일보의 일련번호 칸을 <b>0.45초 꾹</b> 누르면 작업일보를 닫고 도면의 그 번호로 바로 이동합니다.</li>
           </ul>
         </section>
         <section class="wl-help-sec">
@@ -569,11 +567,11 @@
 
 <script src="lib/pdf.min.js"></script>
 <script src="lib/pdf-lib.min.js"></script>
-<script src="symbols.js?v=30"></script>
-<script src="vector.js?v=30"></script>
-<script src="dxf-io.js?v=30"></script>
-<script src="geo.js?v=30"></script>
-<script src="dxf-mode.js?v=30"></script>
-<script src="app.js?v=30"></script>
+<script src="symbols.js?v=31"></script>
+<script src="vector.js?v=31"></script>
+<script src="dxf-io.js?v=31"></script>
+<script src="geo.js?v=31"></script>
+<script src="dxf-mode.js?v=31"></script>
+<script src="app.js?v=31"></script>
 </body>
 </html>

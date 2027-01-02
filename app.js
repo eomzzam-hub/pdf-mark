@@ -1796,7 +1796,7 @@
     redoStack = [];
     updateUndoBtn();
   }
-  function updateUndoBtn() { undoBtn.disabled = history.length === 0; redoBtn.disabled = redoStack.length === 0; }
+  function updateUndoBtn() { if (undoBtn) undoBtn.disabled = history.length === 0; if (redoBtn) redoBtn.disabled = redoStack.length === 0; }   // v31: [↷] 버튼 삭제 → null 가드
   function undo() {
     if (!history.length) return;
     redoStack.push(JSON.stringify(annotations));
@@ -1824,7 +1824,7 @@
     toast('다시 실행했어요');
   }
   undoBtn.addEventListener('click', undo);
-  redoBtn.addEventListener('click', redo);
+  if (redoBtn) redoBtn.addEventListener('click', redo);   // v31: [↷] 버튼 삭제(핸들러는 보존)
 
   function commit(save) {
     updateNumberBadge();
@@ -6174,6 +6174,9 @@
     markModalOpen(wlSettingsModal);
   }
   wlSettingsBtn.addEventListener('click', openWorklogSettings);
+  // v31: 상단 1줄 [설정(톱니)] — 작업일보를 열지 않아도 같은 설정 모달을 연다
+  var settingsBtn = $('#settingsBtn');
+  if (settingsBtn) settingsBtn.addEventListener('click', openWorklogSettings);
   wlSetCancel.addEventListener('click', function () { if (!modalClickAllowed(wlSettingsModal)) return; markModalClosed(wlSettingsModal); });
   wlSetOk.addEventListener('click', function () {
     if (!modalClickAllowed(wlSettingsModal)) return;

@@ -1,5 +1,5 @@
 /* sw.js — 오프라인 캐시 (앱 껍데기 + 번들 라이브러리) */
-var CACHE = 'pdf-markup-v30';
+var CACHE = 'pdf-markup-v31';
 var ASSETS = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ var ASSETS = [
   './geo.js',
   './dxf-mode.js',
   './app.js',
+  './assets/pipeone_wordmark_K.png',
   './manifest.json',
   './lib/pdf.min.js',
   './lib/pdf.worker.min.js',

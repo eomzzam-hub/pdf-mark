@@ -1,4 +1,18 @@
-# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v30
+# 배수설비 (PipeOne K · 현장 PDF/DXF 마킹 PWA) — v31
+
+## v31 변경
+
+- **상단 1·2줄 칼각 그리드 레이아웃 (파일럿 패밀리 룩)**: 1줄은 흰색 브랜드 바 `[PipeOne K 배수설비 로고] [작업일보] [사진] | [열기(폴더)] [설정(톱니)]`, 2줄은 도면 위 바 `[내 위치] [북쪽 위] [N] [좌표계 ▾] | [저장(아이콘)] [↶]`.
+  - **우측 2×2 열 정렬**: `[열기] ↔ [저장]`, `[설정] ↔ [↶]` left(x)·width가 위아래 1px 이내로 같습니다(390px 폭 39px, 360px 폭 37px).
+  - **`[저장]` 버튼**: `"저장"` 글자를 빼고 파란 배경(`#1D5BE3`) 흰색 저장 아이콘만 표시하며, 높이는 2줄 `[내 위치]`/`[북쪽 위]`와 같은 슬림 높이(390px 35px · 360px 33px)입니다. `aria-label`/`title`은 `저장` 유지.
+  - **`[작업일보]`·`[사진]` 확대**: 1줄 남는 폭을 채워 390px에서 82px/58px, 360px에서 74px/54px, 로고와 여유 9px·겹침 0·줄바꿈 0·가로 넘침 0입니다.
+  - **좌표계 드롭다운**: `min-width:0; flex:1 1 auto` 로 남는 폭만큼 유연하게 줄어들어 360px에서도 겹치지 않습니다.
+  - **`[열기]`(폴더)·`[설정]`(톱니) 아이콘 버튼**: PipeOne S·M과 같은 보라 `#4F1B87` 선 아이콘 + 둥근 네모 테두리(11px 라운드).
+- **홈 화면 아이콘·파비콘·매니페스트 교체**: `downloads/pipeone_icon_K.png`(원형 K)를 흰 바탕으로 합성해 `icon-512.png`(512×512)·`icon-192.png`(192×192, LANCZOS)로 다시 만들고 `manifest.json` 아이콘·`apple-touch-icon`·파비콘에 적용했습니다. `manifest.json`은 `name: "PipeOne K 배수설비"`, `theme_color: "#4F1B87"` 로 바뀝니다.
+- **`[자동]` 버튼을 `[설정(톱니)]` 모달 안으로 이동**: 상단 1줄의 `[설정(톱니)]`은 작업일보 안 `[설정]`과 같은 사업 고정 설정 모달(`#wlSettingsModal`)을 열고, `[자동]/[수동]` 버튼(`#autoFillBtn`)은 그 모달 안 '자동 입력' 칸에 있습니다. 기존 ID·클릭 핸들러·`localStorage pdfmark:autoFill:v1` 상태·동작은 그대로이며, 설정을 열지 않아도 저장된 모드대로 작동합니다.
+- **`[찾기]` 버튼 삭제**: GPS 줄 오른쪽 `[찾기]`(번호 검색 모달 진입) 버튼을 삭제했습니다. 번호 찾기는 작업일보 일련번호(세대) 머리글을 **0.45초 꾹** 눌러 도면의 그 번호로 이동하는 기존 기능을 그대로 씁니다.
+- **`[↷]`(다시 실행) 버튼 삭제**: 상단에서 `[↷]` 버튼을 없앴고 `[↶]`(되돌리기)만 2줄 오른쪽 끝에 남깁니다(내부 `redoStack`·`redo()` 코드는 보존, 버튼 참조는 null 가드).
+- **캐시 갱신**: `sw.js` 캐시 이름 `pdf-markup-v31`(`cache: 'reload'` · `skipWaiting`/`clients.claim` 유지, `./assets/pipeone_wordmark_K.png` 추가), `index.html` `?v=31` 통일. 로고는 `assets/pipeone_wordmark_K.png`.
 
 ## v30 변경
 
@@ -248,9 +262,9 @@
 
 ## GitHub Pages에 올리기 / 홈 화면에 추가
 
-1. 저장소 루트에 배포 파일 13개(`index.html`, `styles.css`, `app.js`, `vector.js`, `symbols.js`, `sw.js`, `manifest.json`, `README.md`, `icon-192.png`, `icon-512.png`, `lib/` 3개)를 둡니다. (`tests/`는 올리지 않습니다)
+1. 저장소 루트에 배포 파일을 둡니다: `index.html`, `styles.css`, `app.js`, `vector.js`, `symbols.js`, `dxf-io.js`, `geo.js`, `dxf-mode.js`, `sw.js`, `manifest.json`, `README.md`, `icon-192.png`, `icon-512.png`, `assets/pipeone_wordmark_K.png`, `lib/` 3개. (`tests/`는 올리지 않습니다)
 2. **Settings → Pages** → Deploy from a branch → `main` / `(root)`.
-3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v26`).
+3. 안드로이드 크롬에서 열고 ⋮ → **홈 화면에 추가**. 한 번 연 뒤에는 인터넷 없이도 동작합니다(`sw.js` 캐시 `pdf-markup-v31`).
 
 ## 참고
 

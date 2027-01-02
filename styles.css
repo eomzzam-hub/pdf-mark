@@ -47,6 +47,17 @@
   --empty-strip: #94A3B8;
   --step-1: #F8FAFC;
   --step-2: #EFF3F8;
+  /* v31: PipeOne K 패밀리 색 · 상단 1·2줄 칼각 그리드 실측 폭 */
+  --k-purple: #4F1B87;
+  --k-purple-soft: #EFE7F8;
+  --k-purple-line: #D8C9EA;
+  --k-blue: #1D5BE3;
+  --hdr-pad: 6px;
+  --hdr-icon-w: calc(13px + 6.6667vw);   /* 390px → 39px · 360px → 37px (우측 2×2 열) */
+  --hdr-icon-h: calc(9px + 6.6667vw);    /* 390px → 35px · 360px → 33px (2줄 슬림 높이) */
+  --brand-w: calc(-51px + 46.6667vw);    /* 로고: 390px → 131px · 360px → 117px */
+  --worklog-w: calc(-22px + 26.6667vw);  /* [작업일보]: 390px → 82px · 360px → 74px */
+  --photo-w: calc(6px + 13.3333vw);      /* [사진]: 390px → 58px · 360px → 54px */
 }
 
 html, body {
@@ -64,27 +75,23 @@ button, select, textarea, input { font-family: inherit; }
   user-select: none; -webkit-user-select: none;
 }
 
-/* ───────── 상단 바 (v14: [열기] | [자동][작업일보][사진] | [↩][↪][저장]) ───────── */
+/* ───────── 상단 1줄 (v31: PipeOne K 브랜드 바 — [로고] [작업일보] [사진] | [열기] [설정]) ───────── */
 #topbar {
   flex: 0 0 auto;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
-  column-gap: 2px;
   height: calc(50px + env(safe-area-inset-top));
-  padding: env(safe-area-inset-top) 4px 0;
-  background: var(--surface);
+  padding: env(safe-area-inset-top) var(--hdr-pad) 0;
+  background: #FFFFFF;
   color: var(--text);
   border-bottom: 1px solid var(--border);
   z-index: 15;
   box-sizing: border-box;
   min-width: 0;
+  overflow: hidden;
 }
-.tb-group { display: flex; align-items: center; gap: 2px; min-width: 0; }
-.tb-left { justify-self: start; }
-.tb-center { justify-self: stretch; display: flex; align-items: center; gap: 2px; min-width: 0; }
-.tb-center .tbtn { flex: 1 1 0; min-width: 0; padding: 0 2px; }
-.tb-right { justify-self: end; }
+.brand-wrap { flex: 0 0 auto; width: var(--brand-w); margin-right: 9px; display: flex; align-items: center; min-width: 0; }
+.brand-logo { display: block; width: 100%; height: auto; max-width: 100%; object-fit: contain; }
 .spacer { flex: 1; }
 .tbtn {
   height: 34px; padding: 0 6px;
@@ -99,20 +106,38 @@ button, select, textarea, input { font-family: inherit; }
 .tbtn:disabled { opacity: .35; pointer-events: none; }
 .tbtn.primary, .tbtn.accent { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .tbtn.icon-only { width: 32px; padding: 0; }
-.open-label { position: relative; }
-/* v14: 상단 바 7개 컨트롤이 390px에서 한 줄에 편하게 잡히도록 크기 미세 조정 */
-#topbar .tbtn { height: 36px; font-size: 11.5px; padding: 0 5px; }
-#topbar .tb-center .tbtn { padding: 0 2px; font-size: 12px; }
-/* v15: 상단 바 비율 — [자동]/[수동]은 글자에 맞춘 최소 폭, [작업일보]·[사진]은 남은 가운데 폭 정확히 50:50 */
-#topbar .tb-center #autoFillBtn { flex: 0 0 auto; width: auto; padding: 0 7px; }
-#topbar .tb-center #worklogBtn,
-#topbar .tb-center #photoBtn { flex: 1 1 0; min-width: 0; }
-#topbar .tbtn.icon-only { width: 44px; padding: 0; }
-/* v14: 자동/수동 자동입력 토글 — 자동: 연한 초록 활성 / 수동: 호박색 흐린 표시 */
+/* v31: [작업일보] · [사진] — 남는 폭을 채운 큼직한 탭 버튼 (390: 82/58 · 360: 74/54) */
+#topbar .ktab {
+  flex: 0 0 auto; height: var(--hdr-icon-w); padding: 0 2px;
+  border: 1px solid var(--k-purple-line); border-radius: 11px;
+  background: #FFFFFF; color: var(--k-purple);
+  font-size: 14px; font-weight: 800; letter-spacing: -0.5px;
+  box-shadow: 0 1px 2px rgba(79, 27, 135, .06);
+}
+#topbar #worklogBtn { width: var(--worklog-w); margin-right: 8px; }
+#topbar #photoBtn { width: var(--photo-w); margin-right: 8px; }
+#topbar #worklogBtn.on { background: var(--k-purple); border-color: var(--k-purple); color: #FFFFFF; }
+/* v31: [열기(폴더)] · [설정(톱니)] · [저장] · [↶] — 보라 선 아이콘 둥근 네모 (390: 39×39 / 2줄: 39×35) */
+.kicon {
+  flex: 0 0 auto; width: var(--hdr-icon-w); height: var(--hdr-icon-w); padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--k-purple-line); border-radius: 11px;
+  background: #FFFFFF; color: var(--k-purple);
+  box-shadow: 0 1px 2px rgba(79, 27, 135, .06);
+  cursor: pointer; box-sizing: border-box;
+}
+.kicon svg { display: block; width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.kicon:active { background: var(--k-purple-soft); }
+.kicon:disabled { opacity: .35; pointer-events: none; }
+.open-label { position: relative; margin-right: 4px; }
+#saveBtn { background: var(--k-blue); border-color: var(--k-blue); color: #FFFFFF; }
+#saveBtn svg { width: 20px; height: 20px; stroke-width: 2.3; }
+#saveBtn:active { background: var(--k-blue); filter: brightness(.95); }
+/* v14: 자동/수동 자동입력 토글 — 자동: 연한 초록 활성 / 수동: 호박색 흐린 표시 (v31: 설정 모달 안으로 이동) */
 #autoFillBtn.is-auto { background: #DCFCE7; border-color: #86EFAC; color: #166534; }
 #autoFillBtn.is-manual { background: #FEF3C7; border-color: #FCD34D; color: #92400E; }
 #pageSelect {
-  height: 34px; width: 52px; max-width: 52px; min-width: 0; flex: 0 1 52px;
+  height: 34px; width: 52px; max-width: 52px; min-width: 0; flex: 0 0 52px;
   background: var(--btn-bg); color: var(--btn-ink);
   border: 1px solid var(--border); border-radius: 9px;
   font-size: 12px; font-weight: 700;
@@ -188,19 +213,6 @@ button, select, textarea, input { font-family: inherit; }
 }
 .pen-opt.on { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text); }
 .pen-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: 0 0 auto; box-shadow: 0 0 0 1px var(--dot-ring); }
-
-/* ───────── v21: 도면 오른쪽 위 [찾기] (번호 검색) ───────── */
-#findBtn {
-  position: absolute; top: 10px; right: 10px; z-index: 12;
-  display: inline-flex; align-items: center; gap: 4px;
-  height: 34px; padding: 0 11px 0 9px;
-  border-radius: 999px; border: 1px solid var(--glass-border);
-  background: var(--glass-bg); color: var(--text);
-  font-size: 12.5px; font-weight: 800; letter-spacing: -.2px;
-  box-shadow: 0 4px 14px var(--shadow); cursor: pointer;
-}
-#findBtn svg { width: 15px; height: 15px; display: block; color: var(--accent-text); flex: 0 0 auto; }
-#findBtn:active { filter: brightness(.96); }
 
 /* 토스트 & 로딩 */
 .toast {
@@ -638,7 +650,7 @@ button, select, textarea, input { font-family: inherit; }
   user-select: text; -webkit-user-select: text; text-align: center;
 }
 .wl-settings-grid input:focus { border-color: var(--accent-border); }
-#worklogBtn.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#worklogBtn.on { background: var(--k-purple); border-color: var(--k-purple); color: #FFFFFF; }
 
 /* v8: 받이 개수 [1][2][3][입력] + EA */
 .wl-qty-row { display: flex; flex-direction: column; gap: 5px; }
@@ -804,6 +816,17 @@ button, select, textarea, input { font-family: inherit; }
 /* 설정 모달: 드라이브 백업 주소(2열 전체 폭) + 백업 파일 복원 버튼 */
 .wl-settings-grid label.wl-set-wide { grid-column: 1 / -1; }
 .wl-settings-grid input.wl-drive-url { font-size: 11.5px; font-weight: 600; text-align: left; letter-spacing: -0.2px; }
+/* v31: 설정 모달 안으로 옮긴 [자동]/[수동] 토글 */
+.wl-set-autofill {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 8px 9px; border: 1px solid var(--border-soft); border-radius: 10px;
+  background: var(--surface-2); min-width: 0;
+}
+.wl-set-autofill-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wl-set-autofill-txt strong { font-size: 12.5px; font-weight: 800; color: var(--text); }
+.wl-set-autofill-txt span { font-size: 10.5px; font-weight: 600; color: var(--text-mute); line-height: 1.35; letter-spacing: -.2px; }
+#wlSettingsModal #autoFillBtn { flex: 0 0 auto; min-width: 64px; height: 36px; padding: 0 12px; font-size: 13px; border-radius: 9px; }
+#wlSettingsModal #autoFillBtn:active { filter: brightness(.95); }
 .wl-restore-btn {
   width: 100%; height: 42px; margin: 0; border-radius: 11px;
   border: 1.5px solid var(--accent-border); background: var(--accent-soft); color: var(--accent-text);
@@ -861,27 +884,32 @@ button, select, textarea, input { font-family: inherit; }
   .tray-pop-btn svg { height: 32px; }
 }
 
-/* ───────── v29: DXF 모드 GPS 내 위치 · 나침반(도면 고정/내 방향) ───────── */
-/* v30: 좌표계 드롭다운을 N 바로 우측(같은 줄)으로 — 오른쪽 [찾기] 버튼과 겹치지 않게 right 여유를 둔다 */
-#dxfGpsWrap {
-  position: absolute; top: 10px; left: 10px; right: 80px; z-index: 13;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+/* ───────── v31: 2줄 도면 위 바 — 좌 GPS · 우 [저장][↶] (1줄 [열기][설정]과 2×2 열 정렬) ───────── */
+#subbar {
+  position: absolute; top: 6px; left: 0; right: 0; z-index: 13;
+  display: flex; align-items: center; gap: 4px;
+  padding: 0 var(--hdr-pad);
   pointer-events: none;
+  min-width: 0;
 }
+#subbar > * { pointer-events: auto; }
+#subbar > #dxfGpsWrap { pointer-events: none; }
+#dxfGpsWrap { position: relative; flex: 1 1 auto; min-width: 0; }
 #dxfGpsWrap[hidden] { display: none; }
-.dxf-gps-btns { position: relative; display: flex; align-items: center; gap: 5px; pointer-events: auto; max-width: 100%; min-width: 0; }
+.dxf-gps-btns { position: relative; display: flex; align-items: center; gap: 4px; max-width: 100%; min-width: 0; pointer-events: none; }
+.dxf-gps-btns > * { pointer-events: auto; }
 .dxf-gps-btn {
   flex: 0 0 auto; white-space: nowrap;
-  height: 34px; padding: 0 12px; border-radius: 999px;
+  height: var(--hdr-icon-h); padding: 0 6px; border-radius: 999px;
   border: 1px solid var(--glass-border); background: var(--glass-bg); color: var(--text);
-  font-size: 12.5px; font-weight: 800; letter-spacing: -.2px;
+  font-size: 12px; font-weight: 800; letter-spacing: -.3px;
   box-shadow: 0 4px 14px var(--shadow); cursor: pointer;
   display: inline-flex; align-items: center; gap: 4px;
 }
 .dxf-gps-btn.on, .dxf-gps-btn.gpsOn { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .north-badge {
   flex: 0 0 auto;
-  width: 24px; height: 24px; border-radius: 50%;
+  width: 22px; height: 22px; border-radius: 50%;
   background: var(--glass-bg); border: 1px solid var(--glass-border);
   box-shadow: 0 4px 14px var(--shadow);
   display: flex; align-items: center; justify-content: center;
@@ -889,18 +917,24 @@ button, select, textarea, input { font-family: inherit; }
   transition: transform .12s linear;
 }
 .dxf-crs-select {
-  pointer-events: auto; flex: 0 1 auto; min-width: 0; width: auto; max-width: 100%; height: 32px;
+  pointer-events: auto; flex: 1 1 auto; min-width: 0; width: auto; max-width: 100%; height: var(--hdr-icon-h);
   font-size: 9.5px; font-weight: 700; letter-spacing: -.2px; border-radius: 999px;
   border: 1px solid var(--glass-border); background-color: var(--glass-bg); color: var(--text);
   box-shadow: 0 4px 14px var(--shadow);
-  padding: 0 16px 0 7px;
+  padding: 0 15px 0 8px;
   -webkit-appearance: none; appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(135deg, var(--text-dim) 50%, transparent 50%);
   background-position: calc(100% - 10px) 50%, calc(100% - 6px) 50%;
   background-size: 4px 4px, 4px 4px; background-repeat: no-repeat;
   text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
 }
+#subbar .subbar-right { margin-left: auto; flex: 0 0 auto; display: flex; align-items: center; gap: 4px; pointer-events: auto; }
+#subbar .kicon { width: var(--hdr-icon-w); height: var(--hdr-icon-h); border-radius: 10px; }
+#subbar .kicon svg { width: 21px; height: 21px; }
+#subbar #saveBtn svg { width: 20px; height: 20px; stroke-width: 2.3; }
+#subbar #undoBtn svg { width: 21px; height: 21px; }
 .gps-chip {
+  position: absolute; left: 0; top: calc(100% + 5px);
   pointer-events: auto; display: inline-flex; align-items: center; gap: 5px; max-width: 100%; min-width: 0;
   padding: 5px 9px; border-radius: 999px;
   background: var(--glass-bg); border: 1px solid var(--glass-border);
